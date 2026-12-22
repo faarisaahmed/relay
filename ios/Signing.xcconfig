@@ -1,0 +1,3 @@
+// Change these two to match your Apple developer account.
+RELAY_BUNDLE_ID = com.faarisahmed.relay
+RELAY_TEAM_ID =

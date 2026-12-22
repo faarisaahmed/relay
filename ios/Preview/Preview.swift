@@ -1,0 +1,112 @@
+import SwiftUI
+
+/// Runs the real app on the Mac at iPhone size and photographs it. Only
+/// built by preview.sh, never part of the iPhone app.
+@MainActor
+enum Preview {
+    static func run(_ app: AppModel) async {
+        guard let dir = ProcessInfo.processInfo.environment["RELAY_SNAP"] else { return }
+        Style.shared.look = Look(); Style.shared.prefs = Prefs()
+        let steps = (ProcessInfo.processInfo.environment["RELAY_STEPS"] ?? "list").split(separator: ",").map(String.init)
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let size = CGSize(width: 393, height: 852)
+        scene?.sizeRestrictions?.minimumSize = size
+        scene?.sizeRestrictions?.maximumSize = size
+        scene?.windows.first?.overrideUserInterfaceStyle = ProcessInfo.processInfo.environment["RELAY_DARK"] == nil ? .light : .dark
+        let t0 = Double(ProcessInfo.processInfo.environment["RELAY_T0"] ?? "") ?? Date().timeIntervalSince1970
+        func since() -> Int { Int((Date().timeIntervalSince1970 - t0) * 1000) }
+        print("window up after", since(), "ms with", app.list.count, "chats from the cache")
+        for _ in 0..<100 where app.list.isEmpty { await wait(0.1) }
+        for _ in 0..<500 where app.connection != .online { await wait(0.02) }
+        print("online after", since(), "ms")
+        await wait(1.2)
+        for s in steps {
+            let p = s.split(separator: "=", maxSplits: 1).map(String.init)
+            switch p[0] {
+            case "chat": app.tab = 0; app.path = [.chat(p[1])]
+            case "info": app.tab = 0; app.path = [.info(p[1])]
+            case "gallery": app.tab = 0; app.path = [.gallery(p[1])]
+            case "tab": app.path = []; app.tab = Int(p[1]) ?? 0
+            case "send": app.send(SendRequest(chat: app.visibleChat ?? "", text: p[1]))
+            case "wait": await wait(Double(p[1]) ?? 1); continue
+            case "scroll": if let t = table() { t.setContentOffset(CGPoint(x: 0, y: CGFloat(Double(p[1]) ?? 0)), animated: false) }
+            case "fps": await fps(); continue
+            case "custom": await Flow(app).custom(); continue
+            case "flow": await Flow(app).run(); continue
+            case "offline": await Flow(app).offline(dir); continue
+            case "hold": hold()
+            case "theme": if let t = Look.presets.first(where: { $0.name == p[1] }) { Style.shared.look = Style.shared.look.applying(t) }
+            case "page": app.tab = 0; app.path = []; page(p[1], app)
+            case "odd": Style.shared.look.groupAvatars = true; Style.shared.look.oneSide = true; Style.shared.look.textScale = 1.2; Style.shared.look.avatars = "rounded"
+            default: app.path = []; app.tab = 0
+            }
+            await wait(1.6)
+            snap(dir + "/" + s.filter { $0.isLetter || $0.isNumber }.prefix(24) + ".png")
+        }
+        print("messages loaded:", table()?.numberOfRows(inSection: 0) ?? 0)
+        exit(0)
+    }
+
+    /// Shows a settings page on its own, over the app.
+    static func page(_ n: String, _ app: AppModel) {
+        let v: AnyView
+        switch n {
+        case "look": v = AnyView(LookView())
+        case "colours": v = AnyView(ColoursView())
+        case "wallpaper": v = AnyView(WallpaperEditor(title: "Wallpaper", w: Binding(get: { Style.shared.look.wallpaper }, set: { Style.shared.look.wallpaper = $0 })))
+        case "bubbles": v = AnyView(BubblesView())
+        case "icons": v = AnyView(IconsView())
+        case "list": v = AnyView(ListSettings())
+        case "privacy": v = AnyView(PrivacySettings())
+        default: v = AnyView(ChattingSettings())
+        }
+        let c = UIHostingController(rootView: NavigationStack { v }.environmentObject(app))
+        c.modalPresentationStyle = .fullScreen
+        let w = window()
+        let root = w?.rootViewController
+        if root?.presentedViewController != nil { root?.dismiss(animated: false) { root?.present(c, animated: false) } } else { root?.present(c, animated: false) }
+    }
+
+    static func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+
+    static func window() -> UIWindow? { (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first }
+
+    static func snap(_ path: String) {
+        guard let w = window() else { return print("no window") }
+        let i = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+        try? i.pngData()?.write(to: URL(fileURLWithPath: path))
+        print("saved", path)
+    }
+
+    static func table() -> UITableView? { find(window()) }
+
+    static func find(_ v: UIView?) -> UITableView? {
+        if let t = v as? UITableView, t.transform.d == -1 { return t }
+        for s in v?.subviews ?? [] { if let t = find(s) { return t } }
+        return nil
+    }
+
+    static func hold() {
+        guard let t = table(), let c = t.cellForRow(at: IndexPath(row: 1, section: 0)), let vc = t.delegate as? TableController else { return }
+        vc.previewHold(c)
+    }
+
+    /// Scrolls the open chat hard and reports how long frames take.
+    static func fps() async {
+        guard let t = table() else { return print("no table") }
+        let m = Meter()
+        let end = Date().addingTimeInterval(4)
+        while Date() < end { t.contentOffset.y = min(t.contentOffset.y + 45, max(0, t.contentSize.height - t.bounds.height)); await m.frame() }
+        print(m.report())
+    }
+
+    final class Meter {
+        private var k: CheckedContinuation<Void, Never>?
+        private var link: CADisplayLink?
+        private var last = 0.0, gaps: [Double] = []
+        init() { link = CADisplayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common) }
+        @objc func tick(_ l: CADisplayLink) { if last > 0 { gaps.append(l.timestamp - last) }; last = l.timestamp; k?.resume(); k = nil }
+        func frame() async { await withCheckedContinuation { k = $0 } }
+        func report() -> String { link?.invalidate(); let s = gaps.sorted(); return String(format: "scroll: %d frames, median %.1f ms, 95th %.1f ms, worst %.1f ms", s.count, s[s.count / 2] * 1000, s[s.count * 95 / 100] * 1000, (s.last ?? 0) * 1000) }
+    }
+}

@@ -1,0 +1,52 @@
+name: Relay
+options:
+  deploymentTarget: { iOS: "16.4" }
+  createIntermediateGroups: true
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Relay:
+    type: application
+    platform: iOS
+    sources: [Relay]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RELAY_BUNDLE_ID)
+        DEVELOPMENT_TEAM: $(RELAY_TEAM_ID)
+        CODE_SIGN_ENTITLEMENTS: Relay.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: IconNight IconPaper IconBlue IconRose IconSunset IconGrape IconInk
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Relay
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        CFBundleURLTypes: [{ CFBundleURLName: relay, CFBundleURLSchemes: [relay] }]
+        # The Mac's own certificate is pinned in code instead (API.swift).
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
+        NSLocalNetworkUsageDescription: Relay connects to your Mac over Wi-Fi to load your chats.
+        NSCameraUsageDescription: Scan the pairing code and take photos or videos to send.
+        NSMicrophoneUsageDescription: Record voice messages and sound for videos.
+        NSLocationWhenInUseUsageDescription: Share your location in a chat when you choose to.
+        NSPhotoLibraryAddUsageDescription: Save photos and videos from your chats.
+        NSFaceIDUsageDescription: Unlock your chats.
+schemes:
+  Relay:
+    build: { targets: { Relay: all } }
+    run: { config: Debug }
+    archive: { config: Release }

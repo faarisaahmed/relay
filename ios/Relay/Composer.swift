@@ -1,0 +1,518 @@
+import AVFoundation
+import ContactsUI
+import CoreLocation
+import MapKit
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Something picked to send, waiting for a caption.
+struct Draft: Identifiable {
+    let id = UUID()
+    var kind: String
+    var url: URL
+    var name: String
+    var mime: String
+    var size = CGSize.zero
+    var seconds = 0
+    var thumb: UIImage?
+}
+
+struct Composer: View {
+    @ObservedObject var chat: ChatModel
+    let focus: FocusState<Bool>.Binding
+    @EnvironmentObject var app: AppModel
+    @StateObject private var rec = Recorder()
+    @State private var text = ""
+    @State private var picked: [String: String] = [:] // name typed -> person
+    @State private var recording: URL?
+    @State private var lastTyping = Date.distantPast
+    @State private var preview: LinkInfo?
+    @State private var previewURL: String?
+    @State private var noPreview: Set<String> = []
+    @State private var drafts: [Draft] = []
+    @State private var sheet: Sheet?
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var busy = false
+    @State private var before = 0
+
+    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers; var id: String { rawValue } }
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var draftKey: String { "draft|" + chat.jid }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !suggestions.isEmpty { mentionList }
+            if let m = chat.editing { strip("Editing message", m) { chat.editing = nil; text = "" } } else if let m = chat.reply { strip(app.name(m.sender), m) { chat.reply = nil } }
+            if let p = preview, chat.editing == nil { linkStrip(p) }
+            if rec.active { recordBar } else { inputBar }
+        }
+        .background(Theme.bar.ignoresSafeArea(edges: .bottom))
+        .onAppear { text = UserDefaults.standard.string(forKey: draftKey) ?? "" }
+        .onDisappear { if rec.active { _ = rec.finish() }; if chat.editing == nil { UserDefaults.standard.set(trimmed.isEmpty ? nil : text, forKey: draftKey) } }
+        .onChange(of: chat.editing) { m in if let m { text = app.readable(m.body, m.mentions); for j in m.mentions ?? [] { picked[bareName(j)] = j }; focus.wrappedValue = true } }
+        .onChange(of: chat.reply) { if $0 != nil { focus.wrappedValue = true } }
+        .onChange(of: text) { typed($0) }
+        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: 30, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .onChange(of: photos) { p in if !p.isEmpty { photos = []; load(p) } }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { if case .success(let u) = $0 { add(files: u) } }
+        .sheet(item: $sheet) { which in
+            Group {
+                switch which {
+                case .camera: Camera { add(camera: $0) }.ignoresSafeArea()
+                case .poll: PollMaker { p in send(SendRequest(chat: chat.jid, poll: p), kind: "poll") { $0.poll = p } }
+                case .place: PlacePicker { l in send(SendRequest(chat: chat.jid, location: l), kind: "location") { $0.location = l } }
+                case .contact: ContactPicker { c in send(SendRequest(chat: chat.jid, contact: c), kind: "contact") { $0.contacts = [c] } }.ignoresSafeArea()
+                case .stickers: Stickers(chat: chat.jid) { s in
+                    let q = SendRequest(chat: chat.jid, forward: Ref(chat: s.chat, id: s.id), plain: true)
+                    app.files.copy(s, to: chat.jid, id: q.id)
+                    send(q, kind: "sticker") { $0.media = s.media }
+                } make: { add(sticker: $0) }
+                }
+            }.environmentObject(app)
+        }
+        .fullScreenCover(isPresented: Binding(get: { !drafts.isEmpty }, set: { if !$0 { drafts = [] } })) {
+            DraftView(drafts: drafts, title: app.title(chat.jid)) { list, caption in sendDrafts(list, caption) }.environmentObject(app)
+        }
+    }
+
+    // MARK: bars
+
+    private var inputBar: some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            Menu {
+                Button { showPhotos = true } label: { Label("Photos and videos", systemImage: "photo.on.rectangle") }
+                Button { sheet = .camera } label: { Label("Camera", systemImage: "camera") }
+                Button { showFiles = true } label: { Label("Document", systemImage: "doc") }
+                Button { sheet = .place } label: { Label("Location", systemImage: "mappin.and.ellipse") }
+                Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
+                Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") }
+                Button { sheet = .poll } label: { Label("Poll", systemImage: "chart.bar.xaxis") }
+                if UIPasteboard.general.hasImages { Button { paste() } label: { Label("Paste image", systemImage: "doc.on.clipboard") } }
+            } label: { Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 40, height: 38) }
+                .accessibilityLabel("Attach").disabled(chat.editing != nil)
+            HStack(alignment: .bottom, spacing: 0) {
+                TextField("Message", text: $text, axis: .vertical).lineLimit(1...7).focused(focus).padding(.leading, 13).padding(.vertical, 8)
+                if Style.shared.prefs.stickerButton { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
+            }
+            .background(Theme.theirs, in: RoundedRectangle(cornerRadius: 19)).overlay(RoundedRectangle(cornerRadius: 19).stroke(Theme.chip))
+            if busy { ProgressView().frame(width: 40, height: 38) } else if trimmed.isEmpty && chat.editing == nil {
+                if Style.shared.prefs.cameraButton { Button { sheet = .camera } label: { Image(systemName: "camera").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Camera") }
+                Button { record() } label: { Image(systemName: "mic").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Record voice message")
+            } else {
+                Button { submit() } label: { Image(systemName: chat.editing == nil ? "arrow.up" : "checkmark").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 34, height: 34).background(Theme.accent, in: Circle()) }
+                    .padding(.horizontal, 4).padding(.bottom, 2).disabled(trimmed.isEmpty).accessibilityLabel("Send").keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .tint(Theme.accent).padding(.horizontal, 6).padding(.vertical, 6)
+    }
+
+    private var recordBar: some View {
+        HStack(spacing: 12) {
+            Button { _ = rec.finish(); if let r = recording { try? FileManager.default.removeItem(at: r) } } label: { Image(systemName: "trash").font(.title3).frame(width: 44, height: 40) }.tint(.red).accessibilityLabel("Discard recording")
+            Circle().fill(.red).frame(width: 9, height: 9)
+            Text(Clock.length(rec.seconds)).monospacedDigit()
+            Wave(bars: Array(repeating: 4, count: max(0, 40 - rec.levels.count)) + rec.levels, progress: 0).frame(height: 28)
+            Button { sendVoice() } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 40, height: 40).background(Theme.accent, in: Circle()) }.accessibilityLabel("Send voice message")
+        }.padding(.horizontal, 8).padding(.vertical, 5)
+    }
+
+    private func strip(_ title: String, _ m: Message, close: @escaping () -> Void) -> some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 1.5).fill(Theme.accent).frame(width: 3)
+            VStack(alignment: .leading) { Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent); Text(app.summary(m)).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1) }
+            Spacer()
+            Button(action: close) { Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint).frame(width: 40, height: 40) }.accessibilityLabel("Cancel")
+        }.fixedSize(horizontal: false, vertical: true).padding(.leading, 14).padding(.top, 6)
+    }
+
+    private func linkStrip(_ p: LinkInfo) -> some View {
+        HStack(spacing: 10) {
+            if let d = p.thumb, let i = UIImage(data: d) { Image(uiImage: i).resizable().scaledToFill().frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 6)) }
+            VStack(alignment: .leading) { Text(p.title ?? "").font(.footnote.weight(.semibold)).lineLimit(1); Text(p.desc ?? p.url).font(.caption).foregroundStyle(Theme.faint).lineLimit(1) }
+            Spacer()
+            Button { noPreview.insert(p.url); preview = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.faint).frame(width: 40, height: 40) }.accessibilityLabel("Remove preview")
+        }.padding(.leading, 14).padding(.top, 6)
+    }
+
+    // MARK: mentions
+
+    private func bareName(_ j: String) -> String { let n = app.name(j); return n.hasPrefix("~") ? String(n.dropFirst()) : n }
+
+    @State private var members: [Member] = []
+
+    private var suggestions: [Member] {
+        guard !members.isEmpty, let at = text.lastIndex(of: "@"), at == text.startIndex || text[text.index(before: at)].isWhitespace else { return [] }
+        let q = text[text.index(after: at)...]
+        guard q.count < 20, !q.contains("\n"), !picked.keys.contains(where: { q.hasPrefix($0) }) else { return [] }
+        return Array(members.filter { $0.jid != app.me && (q.isEmpty || bareName($0.jid).localizedCaseInsensitiveContains(q)) }.prefix(5))
+    }
+
+    private var mentionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(suggestions) { m in
+                Button {
+                    guard let at = text.lastIndex(of: "@") else { return }
+                    let n = bareName(m.jid)
+                    picked[n] = m.jid
+                    text = String(text[..<at]) + "@" + n + " "
+                } label: { HStack { Avatar(jid: m.jid, size: 30); Text(app.name(m.jid)); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.plain)
+            }
+        }.padding(.top, 4)
+    }
+
+    private func typed(_ t: String) {
+        // The return key adds a line break to a growing field, so catch that one.
+        if Style.shared.prefs.returnSends, t.count == before + 1, t.hasSuffix("\n") { before = 0; text = String(t.dropLast()); submit(); return }
+        before = t.count
+        if !t.isEmpty, chat.editing == nil, Date().timeIntervalSince(lastTyping) > 8 { lastTyping = Date(); app.signal("typing", chat.jid) }
+        if t.contains("@"), members.isEmpty, chat.jid.hasSuffix("@g.us"), let api = app.api {
+            Task { if let g: GroupInfo = try? await api.get("group", ["jid": chat.jid]) { members = g.members ?? [] } }
+        }
+        let url = t.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("https://") || $0.hasPrefix("http://") }.map(String.init)
+        guard url != previewURL else { return }
+        previewURL = url
+        preview = nil
+        guard let url, !noPreview.contains(url), let api = app.api else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000) // until the address is finished
+            guard previewURL == url, let l: LinkInfo = try? await api.get("preview", ["url": url]), previewURL == url, !noPreview.contains(url) else { return }
+            preview = l
+        }
+    }
+
+    // MARK: sending
+
+    private func submit() {
+        var body = trimmed, people: [String] = []
+        guard !body.isEmpty else { return }
+        for (n, j) in picked.sorted(by: { $0.key.count > $1.key.count }) where body.contains("@" + n) {
+            body = body.replacingOccurrences(of: "@" + n, with: "@" + j.prefix { $0 != "@" })
+            people.append(j)
+        }
+        if let m = chat.editing {
+            chat.editing = nil
+            text = ""
+            guard body != m.body else { return }
+            app.run { try await $0.act("edit", ["chat": .s(m.chat), "id": .s(m.id), "text": .s(body), "mentions": .a(people)]) }
+            return
+        }
+        var q = SendRequest(chat: chat.jid, text: body)
+        if !people.isEmpty { q.mentions = people }
+        let l = preview
+        q.link = l?.url
+        text = ""; picked = [:]; preview = nil; previewURL = nil; lastTyping = .distantPast
+        UserDefaults.standard.removeObject(forKey: draftKey)
+        send(q, kind: "text") { $0.link = l }
+    }
+
+    private func send(_ q: SendRequest, kind: String, file: URL? = nil, _ fill: (inout Message) -> Void = { _ in }) {
+        var q = q, m = Message(id: q.id, chat: q.chat, sender: app.me, ts: 0, kind: kind, status: Status.pending, seq: 0)
+        if let r = chat.reply {
+            q.quote = Ref(chat: r.chat, id: r.id)
+            m.quote = Quote(id: r.id, sender: r.sender, kind: r.kind, text: app.summary(r))
+            chat.reply = nil
+        }
+        fill(&m)
+        app.send(q, preview: m, file: file)
+    }
+
+    private func sendDrafts(_ list: [Draft], _ caption: String) {
+        drafts = []
+        for (i, d) in list.enumerated() {
+            var q = SendRequest(chat: chat.jid)
+            if i == 0 && !caption.isEmpty { q.text = caption }
+            q.kind = d.kind; q.name = d.name; q.mime = d.mime
+            send(q, kind: d.kind, file: d.url) {
+                $0.media = Media(mime: d.mime, size: (try? d.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), w: Int(d.size.width), h: Int(d.size.height), duration: d.seconds, file: d.name, thumb: d.thumb?.preparingThumbnail(of: CGSize(width: 80, height: 80 * max(d.size.height, 1) / max(d.size.width, 1)))?.jpegData(compressionQuality: 0.5))
+            }
+        }
+    }
+
+    private func record() {
+        let u = app.files.newOutgoing("m4a")
+        recording = u
+        Task { if let e = await rec.start(to: u) { app.toast = e } else { app.signal("typing", chat.jid, audio: true) } }
+    }
+
+    private func sendVoice() {
+        let wave = rec.levels
+        guard let u = recording, let s = rec.finish() else { return }
+        app.signal("typing", chat.jid, on: false)
+        send(SendRequest(chat: chat.jid, kind: "voice", mime: "audio/mp4"), kind: "voice", file: u) { $0.media = Media(mime: "audio/mp4", duration: s, wave: Data(wave)) }
+    }
+
+    // MARK: picking
+
+    private func load(_ items: [PhotosPickerItem]) {
+        busy = true
+        Task {
+            var out: [Draft] = []
+            for i in items {
+                if i.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                    if let v = try? await i.loadTransferable(type: Movie.self), let d = await Prepare.video(v.url, app.files) { out.append(d) }
+                } else if let b = try? await i.loadTransferable(type: Data.self), let d = await Prepare.photo(b, app.files) { out.append(d) }
+            }
+            busy = false
+            if out.count < items.count { app.toast = "Some items couldn't be loaded." }
+            drafts = out
+        }
+    }
+
+    private func add(camera c: Camera.Result) {
+        sheet = nil
+        busy = true
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000) // let the camera close before the next screen opens
+            switch c {
+            case .photo(let i): if let b = i.jpegData(compressionQuality: 0.95), let d = await Prepare.photo(b, app.files) { drafts = [d] }
+            case .video(let u): if let d = await Prepare.video(u, app.files) { drafts = [d] }
+            }
+            busy = false
+        }
+    }
+
+    private func add(sticker b: Data) {
+        guard let i = UIImage(data: b)?.preparingThumbnail(of: CGSize(width: 512, height: 512)), let png = i.pngData() else { return }
+        let u = app.files.newOutgoing("png")
+        guard (try? png.write(to: u)) != nil else { return }
+        send(SendRequest(chat: chat.jid, kind: "sticker", mime: "image/png"), kind: "sticker", file: u) { $0.media = Media(mime: "image/png", w: 512, h: 512) }
+    }
+
+    private func paste() {
+        guard let b = UIPasteboard.general.image?.jpegData(compressionQuality: 0.95) else { return }
+        Task { if let d = await Prepare.photo(b, app.files) { drafts = [d] } }
+    }
+
+    private func add(files: [URL]) {
+        var out: [Draft] = []
+        for f in files {
+            let scoped = f.startAccessingSecurityScopedResource()
+            defer { if scoped { f.stopAccessingSecurityScopedResource() } }
+            let u = app.files.newOutgoing(f.pathExtension.isEmpty ? "bin" : f.pathExtension)
+            guard (try? FileManager.default.copyItem(at: f, to: u)) != nil else { app.toast = "Couldn't read \(f.lastPathComponent)."; continue }
+            let t = UTType(filenameExtension: f.pathExtension)
+            out.append(Draft(kind: t?.conforms(to: .audio) ?? false ? "audio" : "document", url: u, name: f.lastPathComponent, mime: t?.preferredMIMEType ?? "application/octet-stream"))
+        }
+        drafts = out
+    }
+}
+
+struct Movie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { r in
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + r.file.pathExtension)
+            try FileManager.default.copyItem(at: r.file, to: u)
+            return Movie(url: u)
+        }
+    }
+}
+
+/// Shrinks photos and videos on the phone, so uploads are quick.
+enum Prepare {
+    static func photo(_ b: Data, _ files: Files) async -> Draft? {
+        await Task.detached(priority: .userInitiated) {
+            let u = files.newOutgoing("jpg")
+            guard let s = CGImageSourceCreateWithData(b as CFData, nil),
+                  let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2560] as [CFString: Any] as CFDictionary) else { return nil }
+            let i = UIImage(cgImage: c)
+            guard let j = i.jpegData(compressionQuality: 0.82), (try? j.write(to: u)) != nil else { return nil } // also drops location data
+            return Draft(kind: "image", url: u, name: "Photo.jpg", mime: "image/jpeg", size: i.size, thumb: i.preparingThumbnail(of: CGSize(width: 900, height: 900 * i.size.height / i.size.width)))
+        }.value
+    }
+
+    static func video(_ from: URL, _ files: Files) async -> Draft? {
+        defer { try? FileManager.default.removeItem(at: from) }
+        let a = AVURLAsset(url: from), u = files.newOutgoing("mp4")
+        guard let e = AVAssetExportSession(asset: a, presetName: AVAssetExportPreset1280x720) else { return nil }
+        e.outputURL = u
+        e.outputFileType = .mp4
+        e.shouldOptimizeForNetworkUse = true
+        e.metadataItemFilter = .forSharing()
+        await e.export()
+        guard e.status == .completed else { return nil }
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: u))
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: 900, height: 900)
+        let i = try? await g.image(at: .zero).image, secs = (try? await a.load(.duration).seconds) ?? 1
+        return Draft(kind: "video", url: u, name: "Video.mp4", mime: "video/mp4", size: i.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: 720, height: 1280), seconds: max(1, Int(secs.rounded())), thumb: i.map { UIImage(cgImage: $0) })
+    }
+}
+
+struct DraftView: View {
+    @State var drafts: [Draft]
+    let title: String
+    let send: ([Draft], String) -> Void
+    @State private var caption = ""
+    @State private var at = 0
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            TabView(selection: $at) {
+                ForEach(Array(drafts.enumerated()), id: \.element.id) { i, d in
+                    Group {
+                        if let t = d.thumb { Image(uiImage: t).resizable().scaledToFit().overlay { if d.kind == "video" { Image(systemName: "play.circle.fill").font(.system(size: 54)).foregroundStyle(.white.opacity(0.9)) } } } else {
+                            VStack(spacing: 12) { Image(systemName: d.kind == "audio" ? "waveform" : "doc.fill").font(.system(size: 60)).foregroundStyle(Theme.accent); Text(d.name).font(.headline).multilineTextAlignment(.center) }.padding()
+                        }
+                    }.tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: drafts.count > 1 ? .always : .never))
+            .safeAreaInset(edge: .bottom) {
+                HStack(alignment: .bottom) {
+                    TextField("Add a caption", text: $caption, axis: .vertical).lineLimit(1...5).padding(.horizontal, 14).padding(.vertical, 10).background(Theme.theirs, in: RoundedRectangle(cornerRadius: 20))
+                    Button { send(drafts, caption.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 42, height: 42).background(Theme.accent, in: Circle()) }.accessibilityLabel("Send")
+                }.padding(10).background(Theme.bar)
+            }
+            .background(Theme.canvas).navigationTitle("To \(title)").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { for d in drafts { try? FileManager.default.removeItem(at: d.url) }; dismiss() } }
+                if drafts.count > 1 { ToolbarItem(placement: .primaryAction) { Button { let d = drafts.remove(at: at); at = min(at, drafts.count - 1); try? FileManager.default.removeItem(at: d.url) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove this one") } }
+            }
+        }
+    }
+}
+
+struct Camera: UIViewControllerRepresentable {
+    enum Result { case photo(UIImage), video(URL) }
+    let done: (Result) -> Void
+    @Environment(\.dismiss) var dismiss
+    func makeCoordinator() -> C { C(self) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        if UIImagePickerController.isSourceTypeAvailable(.camera) { p.sourceType = .camera; p.mediaTypes = [UTType.image.identifier, UTType.movie.identifier] }
+        p.videoQuality = .typeHigh
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ c: UIImagePickerController, context: Context) {}
+    final class C: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let p: Camera
+        init(_ p: Camera) { self.p = p }
+        func imagePickerControllerDidCancel(_ c: UIImagePickerController) { p.dismiss() }
+        func imagePickerController(_ c: UIImagePickerController, didFinishPickingMediaWithInfo i: [UIImagePickerController.InfoKey: Any]) {
+            if let u = i[.mediaURL] as? URL { p.done(.video(u)) } else if let x = i[.originalImage] as? UIImage { p.done(.photo(x)) }
+        }
+    }
+}
+
+struct ContactPicker: UIViewControllerRepresentable {
+    let done: (ContactCard) -> Void
+    func makeCoordinator() -> C { C(done) }
+    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+        let p = CNContactPickerViewController()
+        p.delegate = context.coordinator
+        p.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+        return p
+    }
+    func updateUIViewController(_ c: CNContactPickerViewController, context: Context) {}
+    final class C: NSObject, CNContactPickerDelegate {
+        let done: (ContactCard) -> Void
+        init(_ d: @escaping (ContactCard) -> Void) { done = d }
+        func contactPicker(_ p: CNContactPickerViewController, didSelect c: CNContact) {
+            let name = CNContactFormatter.string(from: c, style: .fullName) ?? "Contact"
+            func esc(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ";", with: "\\;").replacingOccurrences(of: ",", with: "\\,").replacingOccurrences(of: "\n", with: " ") }
+            let tel = c.phoneNumbers.map { n -> String in
+                let s = n.value.stringValue, d = s.filter(\.isNumber)
+                return s.hasPrefix("+") ? "TEL;type=CELL;waid=\(d):\(s)" : "TEL;type=CELL:\(s)"
+            }
+            done(ContactCard(name: name, vcard: (["BEGIN:VCARD", "VERSION:3.0", "N:\(esc(c.familyName));\(esc(c.givenName));;;", "FN:\(esc(name))"] + tel + ["END:VCARD"]).joined(separator: "\n")))
+        }
+    }
+}
+
+struct PollMaker: View {
+    let done: (Poll) -> Void
+    @State private var name = ""
+    @State private var options = ["", ""]
+    @State private var multi = false
+    @Environment(\.dismiss) var dismiss
+    private var filled: [String] { var s: [String] = []; for o in options.map({ $0.trimmingCharacters(in: .whitespaces) }) where !o.isEmpty && !s.contains(o) { s.append(o) }; return s }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Question") { TextField("Ask something", text: $name, axis: .vertical) }
+                Section("Options") {
+                    ForEach(options.indices, id: \.self) { i in TextField("Option \(i + 1)", text: $options[i]).onChange(of: options[i]) { v in if i == options.count - 1 && !v.isEmpty && options.count < 12 { options.append("") } } }
+                }
+                Toggle("Allow several answers", isOn: $multi).tint(Theme.accent)
+            }
+            .navigationTitle("New poll").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) })); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
+            }
+        }
+    }
+}
+
+final class Locator: NSObject, ObservableObject, CLLocationManagerDelegate {
+    private let m = CLLocationManager()
+    @Published var here: CLLocation?
+    @Published var denied = false
+    func start() { m.delegate = self; m.desiredAccuracy = kCLLocationAccuracyBest; m.requestWhenInUseAuthorization(); m.startUpdatingLocation() }
+    func locationManagerDidChangeAuthorization(_ x: CLLocationManager) { denied = x.authorizationStatus == .denied || x.authorizationStatus == .restricted; if !denied { x.startUpdatingLocation() } }
+    func locationManager(_ x: CLLocationManager, didUpdateLocations l: [CLLocation]) { here = l.last }
+    func locationManager(_ x: CLLocationManager, didFailWithError e: Error) {}
+    deinit { m.stopUpdatingLocation() }
+}
+
+struct PlacePicker: View {
+    let done: (Location) -> Void
+    @StateObject private var loc = Locator()
+    @Environment(\.dismiss) var dismiss
+    @State private var places: [MKPlace] = []
+    @State private var q = ""
+    struct MKPlace: Identifiable { let id = UUID(); var l: Location }
+    var body: some View {
+        NavigationStack {
+            List {
+                Button { if let c = loc.here?.coordinate { done(Location(lat: c.latitude, lng: c.longitude)); dismiss() } } label: {
+                    Label { VStack(alignment: .leading) { Text("Send your current location"); Text(loc.denied ? "Allow location for Relay in Settings" : loc.here.map { "Accurate to \(Int($0.horizontalAccuracy)) m" } ?? "Finding you…").font(.caption).foregroundStyle(Theme.faint) } } icon: { Image(systemName: "location.fill") }
+                }.disabled(loc.here == nil)
+                ForEach(places) { p in Button { done(p.l); dismiss() } label: { VStack(alignment: .leading) { Text(p.l.name ?? "Place").foregroundStyle(.primary); Text(p.l.addr ?? "").font(.caption).foregroundStyle(Theme.faint) } } }
+            }
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a place")
+            .task(id: q) { try? await Task.sleep(nanoseconds: 350_000_000); if !Task.isCancelled { await search() } }
+            .navigationTitle("Location").navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { dismiss() } }
+        }.onAppear { loc.start() }
+    }
+    private func search() async {
+        guard q.count > 1 else { places = []; return }
+        let r = MKLocalSearch.Request()
+        r.naturalLanguageQuery = q
+        if let c = loc.here?.coordinate { r.region = MKCoordinateRegion(center: c, latitudinalMeters: 20000, longitudinalMeters: 20000) }
+        places = ((try? await MKLocalSearch(request: r).start())?.mapItems ?? []).map { MKPlace(l: Location(lat: $0.placemark.coordinate.latitude, lng: $0.placemark.coordinate.longitude, name: $0.name, addr: $0.placemark.title)) }
+    }
+}
+
+struct Stickers: View {
+    let chat: String
+    let pick: (Message) -> Void
+    let make: (Data) -> Void
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var list: [Message]?
+    @State private var photo: PhotosPickerItem?
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let list, list.isEmpty { Text("Stickers from your chats show up here. You can also make one from a photo.").foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(40) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], spacing: 12) {
+                    ForEach(list ?? []) { m in Button { pick(m); dismiss() } label: { StickerView(m: m, side: 84) }.buttonStyle(.plain) }
+                }.padding()
+            }
+            .navigationTitle("Stickers").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { PhotosPicker(selection: $photo, matching: .images) { Label("Make a sticker", systemImage: "plus") } }
+            }
+            .onChange(of: photo) { p in Task { if let b = try? await p?.loadTransferable(type: Data.self) { make(b); dismiss() } } }
+            .task { list = (try? await app.api?.get("stickers")) ?? [] }
+        }.presentationDetents([.medium, .large])
+    }
+}

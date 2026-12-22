@@ -1,0 +1,304 @@
+import SwiftUI
+
+struct ChatView: View {
+    @StateObject private var chat: ChatModel
+    @EnvironmentObject var app: AppModel
+    @FocusState private var typing: Bool
+    @State private var held: Held?
+    @State private var away = false
+    @State private var viewing: Message?
+    @State private var document: Doc?
+    @State private var forwarding: Message?
+    @State private var info: Message?
+    @State private var deleting: Message?
+    @State private var searching = false
+    @State private var showEmoji: Message?
+
+    struct Held { var m: Message; var image: UIImage; var frame: CGRect }
+    struct Doc: Identifiable { var id: String { url.path }; var url: URL; var title: String }
+
+    init(jid: String, app: AppModel) { _chat = StateObject(wrappedValue: ChatModel(jid, app)) }
+
+    private var record: Chat? { app.chats[chat.jid] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if app.connection == .offline || (app.state.map { $0.wa != "connected" } ?? false) { ConnectionBar() }
+            ZStack(alignment: .bottomTrailing) {
+                MessageTable(chat: chat) { m, i, f in typing = false; held = Held(m: m, image: i, frame: f) } onOpen: { open($0) } onAway: { a in withAnimation(.easeOut(duration: 0.15)) { away = a } }
+                if !chat.loaded && chat.rows.isEmpty { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if chat.loaded && chat.rows.isEmpty { Text("No messages yet. Say hello!").foregroundStyle(Theme.faint).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if chat.loadingOlder { ProgressView().padding(8).background(.regularMaterial, in: Circle()).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 8) }
+                if away { downButton }
+            }
+            if record?.readOnly ?? false {
+                Text("Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
+            } else { Composer(chat: chat, focus: $typing) }
+        }
+        .background(WallpaperView(w: Style.shared.wallpaper(chat.jid)).ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.bar, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) { header }
+            ToolbarItem(placement: .primaryAction) { Button { searching = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search this chat") }
+        }
+        .onAppear { chat.visible = true }.onDisappear { chat.visible = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in chat.seen() }
+        .onChange(of: app.namesVersion) { _ in chat.namesChanged() }
+        .overlay { if let h = held { HoldMenu(held: h, chat: chat, close: { held = nil }, act: act).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.14), value: held?.m.id)
+        .fullScreenCover(item: $viewing) { m in Viewer(items: chat.messages.reversed().filter { ["image", "video", "ptv"].contains($0.kind) && !$0.isRevoked && $0.viewOnce != true }, at: m.id).environmentObject(app) }
+        .sheet(item: $document) { QuickLook(url: $0.url, title: $0.title).ignoresSafeArea() }
+        .sheet(item: $forwarding) { m in Forward(m: m).environmentObject(app) }
+        .sheet(item: $info) { m in MessageInfo(m: m).environmentObject(app) }
+        .sheet(isPresented: $searching) { ChatSearch(chat: chat).environmentObject(app) }
+        .sheet(item: $showEmoji) { m in EmojiPicker { chat.react(m, $0) } }
+        .confirmationDialog("Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
+            if canRevoke(m) { Button("Delete for everyone", role: .destructive) { chat.delete(m, everyone: true) } }
+            Button("Delete for me", role: .destructive) { chat.delete(m, everyone: false) }
+        }
+    }
+
+    private func canRevoke(_ m: Message) -> Bool { m.mine && !m.isRevoked && m.status > Status.pending && m.date.timeIntervalSinceNow > -60 * 3600 }
+
+    private var header: some View {
+        Button { typing = false; app.path.append(.info(chat.jid)) } label: {
+            HStack(spacing: 9) {
+                Avatar(jid: chat.jid, size: 34)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(app.title(chat.jid)).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                    if let s = subtitle { Text(s).font(.caption2).foregroundStyle(app.typing[chat.jid] != nil ? Theme.accent : Theme.faint).lineLimit(1) }
+                }
+            }.frame(maxWidth: 240, alignment: .leading)
+        }.accessibilityHint("Shows details")
+    }
+
+    private var subtitle: String? {
+        if let t = app.typing[chat.jid] {
+            let what = t.audio ? "recording…" : "typing…"
+            return record?.isGroup ?? false ? "\(app.name(t.sender)) is \(what)" : what
+        }
+        if let p = app.presence[chat.jid] {
+            if p.online { return "online" }
+            if let l = p.lastSeen { return "last seen \(Clock.full(l))" }
+        }
+        return record?.isGroup ?? false ? "Tap for group details" : nil
+    }
+
+    private var downButton: some View {
+        Button { if let f = chat.rows.first { chat.jump = .init(id: f.id, flash: false) } } label: {
+            Image(systemName: "chevron.down").font(.body.weight(.semibold)).foregroundStyle(Theme.accent).frame(width: 40, height: 40).background(Theme.bar, in: Circle()).shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+                .overlay(alignment: .top) { if chat.missed > 0 { Text("\(chat.missed)").font(.caption2.weight(.bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 6).padding(.vertical, 2).background(Theme.accent, in: Capsule()).offset(y: -9) } }
+        }.padding(12).accessibilityLabel("Go to newest message")
+    }
+
+    private func open(_ m: Message) {
+        typing = false
+        if m.kind != "document" { viewing = m; return }
+        Task { do { document = Doc(url: try await app.files.file(m, app.api), title: m.media?.file ?? "Document") } catch { app.toast = error.localizedDescription } }
+    }
+
+    private func act(_ a: HoldMenu.Action, _ m: Message) {
+        held = nil
+        switch a {
+        case .reply: chat.editing = nil; chat.reply = m
+        case .copy: UIPasteboard.general.string = app.readable(m.body, m.mentions)
+        case .forward: forwarding = m
+        case .edit: chat.reply = nil; chat.editing = m
+        case .star: chat.star(m)
+        case .info: info = m
+        case .delete: deleting = m
+        case .retry: app.retry(m)
+        case .privately: app.path.append(.chat(m.sender))
+        case .emoji: showEmoji = m
+        }
+    }
+}
+
+/// Reactions and actions around a message you're holding.
+struct HoldMenu: View {
+    enum Action { case reply, copy, forward, edit, star, info, delete, retry, privately, emoji }
+    let held: ChatView.Held
+    @ObservedObject var chat: ChatModel
+    let close: () -> Void
+    let act: (Action, Message) -> Void
+    @EnvironmentObject var app: AppModel
+
+    private var items: [(Action, String, String)] {
+        let m = held.m
+        if m.status == Status.failed && m.mine { return [(.retry, "Try again", "arrow.clockwise"), (.copy, "Copy", "doc.on.doc"), (.delete, "Delete", "trash")] }
+        if m.isRevoked || m.kind == "unsupported" { return [(.delete, "Delete", "trash")] }
+        var out: [(Action, String, String)] = [(.reply, "Reply", "arrowshape.turn.up.left")]
+        if chat.jid.hasSuffix("@g.us") && !m.mine { out.append((.privately, "Message privately", "person")) }
+        if !m.body.isEmpty { out.append((.copy, "Copy", "doc.on.doc")) }
+        if m.viewOnce != true && m.kind != "poll" { out.append((.forward, "Forward", "arrowshape.turn.up.right")) }
+        if m.mine && ["text", "image", "video", "document"].contains(m.kind) && m.date.timeIntervalSinceNow > -15 * 60 && m.status > 0 { out.append((.edit, "Edit", "pencil")) }
+        out.append((.star, m.isStarred ? "Unstar" : "Star", m.isStarred ? "star.slash" : "star"))
+        if m.mine { out.append((.info, "Info", "info.circle")) }
+        out.append((.delete, "Delete", "trash"))
+        return out
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let origin = g.frame(in: .global).origin, rowH: CGFloat = 42, menuH = CGFloat(items.count) * rowH, canReact = !held.m.isRevoked && held.m.status > 0
+            let h = min(held.frame.height, max(80, g.size.height - menuH - 110)), wanted = held.frame.minY - origin.y
+            let y = min(max(wanted, canReact ? 66 : 12), g.size.height - menuH - h - 24)
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.12)).ignoresSafeArea().onTapGesture(perform: close).accessibilityLabel("Close menu").accessibilityAddTraits(.isButton)
+                Image(uiImage: held.image).resizable().frame(width: held.frame.width, height: held.frame.height).frame(height: h, alignment: .top).clipped().offset(x: held.frame.minX - origin.x, y: y).allowsHitTesting(false)
+                VStack(alignment: held.m.mine ? .trailing : .leading, spacing: 0) {
+                    if canReact { reactions.frame(height: 50).padding(.bottom, 8) } else { Color.clear.frame(width: 1, height: 58) }
+                    Color.clear.frame(height: h).allowsHitTesting(false)
+                    menu(rowH).padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: held.m.mine ? .trailing : .leading).padding(.horizontal, 12).offset(y: y - 58)
+            }
+        }
+    }
+
+    private var reactions: some View {
+        let mine = held.m.reactions?.first { $0.sender == app.me }?.emoji
+        return HStack(spacing: 2) {
+            ForEach(Array(Style.shared.prefs.quick.enumerated()), id: \.offset) { _, e in
+                Button { chat.react(held.m, e); close() } label: { Text(e).font(.system(size: 27)).frame(width: 42, height: 42).background(mine == e ? Theme.accent.opacity(0.25) : .clear, in: Circle()) }.buttonStyle(.plain)
+            }
+            Button { act(.emoji, held.m) } label: { Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(Theme.faint).frame(width: 38, height: 38).background(Theme.chip, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("More reactions")
+        }.padding(.horizontal, 6).background(Theme.bar, in: Capsule()).shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+    }
+
+    private func menu(_ h: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, x in
+                Button { act(x.0, held.m) } label: { HStack { Text(x.1); Spacer(); Image(systemName: x.2) }.padding(.horizontal, 15).frame(height: h).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(x.0 == .delete ? Color.red : .primary)
+                if i < items.count - 1 { Divider() }
+            }
+        }.frame(width: 232).background(Theme.bar, in: RoundedRectangle(cornerRadius: 13)).shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+    }
+}
+
+struct EmojiPicker: View {
+    var title = "React"
+    let pick: (String) -> Void
+    @Environment(\.dismiss) var dismiss
+    private static let all: [String] = [(0x1F600, 0x1F64F), (0x1F910, 0x1F92F), (0x1F970, 0x1F97A), (0x1F440, 0x1F4A9), (0x1F380, 0x1F393), (0x1F947, 0x1F94F), (0x1F330, 0x1F37F), (0x1F400, 0x1F43E), (0x1F680, 0x1F6A4)]
+        .flatMap { r in (r.0...r.1).compactMap { UnicodeScalar($0) }.filter { $0.properties.isEmojiPresentation && !$0.properties.isEmojiModifier }.map { String($0) } }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 6) {
+                    ForEach(["🔥", "🎉", "💯", "✅", "👏", "🤝", "💪", "🫶"] + Self.all.filter { !["🔥", "🎉", "💯", "👏", "💪"].contains($0) }, id: \.self) { e in Button { pick(e); dismiss() } label: { Text(e).font(.system(size: 32)) }.buttonStyle(.plain) }
+                }.padding()
+            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { dismiss() } }
+        }.presentationDetents([.medium, .large])
+    }
+}
+
+struct MessageInfo: View {
+    let m: Message
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var list: [ReceiptInfo]?
+    var body: some View {
+        NavigationStack {
+            List {
+                Section { Text(app.summary(m)).lineLimit(4); LabeledContent("Sent", value: Clock.full(m.date)) }
+                if let list {
+                    let read = list.filter { ($0.read ?? 0) > 0 }, got = list.filter { ($0.read ?? 0) == 0 }
+                    if !read.isEmpty { Section("Read by") { ForEach(read) { row($0, $0.read) } } }
+                    if !got.isEmpty { Section("Delivered to") { ForEach(got) { row($0, $0.delivered) } } }
+                    if list.isEmpty { Text("No delivery details for this message.").foregroundStyle(Theme.faint) }
+                } else { ProgressView() }
+            }.navigationTitle("Message info").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+        }.task { list = (try? await app.api?.get("receipts", ["chat": m.chat, "id": m.id])) ?? [] }
+    }
+    private func row(_ r: ReceiptInfo, _ t: Int64?) -> some View {
+        HStack { Avatar(jid: r.user, size: 34); Text(app.name(r.user)); Spacer(); if let t, t > 0 { Text(Clock.full(Date(timeIntervalSince1970: Double(t) / 1000))).font(.caption).foregroundStyle(Theme.faint) } }
+    }
+}
+
+struct ChatSearch: View {
+    let chat: ChatModel
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var q = ""
+    @State private var found: [Message] = []
+    var body: some View {
+        NavigationStack {
+            List(found) { m in Button { dismiss(); chat.go(to: m.id) } label: { FoundRow(m: m, title: app.name(m.sender)) }.buttonStyle(.plain) }
+                .listStyle(.plain).overlay { if found.isEmpty && q.count > 1 { Text("Nothing found").foregroundStyle(Theme.faint) } }
+                .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(app.title(chat.jid))")
+                .task(id: q) {
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled, q.count > 1 else { found = []; return }
+                    if let r: [Message] = try? await app.api?.get("search", ["q": q, "chat": chat.jid]), !Task.isCancelled { found = r }
+                }
+                .navigationTitle("Search").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+struct FoundRow: View {
+    let m: Message
+    let title: String
+    @EnvironmentObject var app: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack { Text(title).font(.subheadline.weight(.semibold)).lineLimit(1); Spacer(); Text(Clock.list(m.date)).font(.caption).foregroundStyle(Theme.faint) }
+            Text((m.mine ? "You: " : "") + app.summary(m)).font(.subheadline).foregroundStyle(Theme.faint).lineLimit(2)
+        }.padding(.vertical, 3).contentShape(Rectangle())
+    }
+}
+
+struct Forward: View {
+    let m: Message
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var picked: [String] = []
+    var body: some View {
+        NavigationStack {
+            PeoplePicker(picked: $picked, chats: true, limit: 5)
+                .navigationTitle("Forward to").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Send") { send() }.disabled(picked.isEmpty) }
+                }
+        }
+    }
+    private func send() {
+        for j in picked {
+            let q = SendRequest(chat: j, text: m.text, forward: Ref(chat: m.chat, id: m.id))
+            var p = m
+            p.id = q.id; p.reactions = nil; p.quote = nil; p.starred = nil; p.edited = nil; p.forwarded = true; p.seq = 0
+            app.files.copy(m, to: j, id: q.id)
+            app.send(q, preview: p)
+        }
+        dismiss()
+    }
+}
+
+/// Choose people, and optionally existing chats.
+struct PeoplePicker: View {
+    @Binding var picked: [String]
+    var chats = false
+    var limit = 1000
+    var hide: Set<String> = []
+    @EnvironmentObject var app: AppModel
+    @State private var q = ""
+    var body: some View {
+        let match = { (j: String) in q.isEmpty || app.name(j).localizedCaseInsensitiveContains(q) || j.hasPrefix(q.filter(\.isNumber).isEmpty ? "\0" : q.filter(\.isNumber)) }
+        let recent = chats ? (app.list + app.archived).filter { $0.readOnly != true }.map(\.jid).filter(match) : []
+        let people = app.contacts.values.filter { $0.name != nil && !$0.jid.hasSuffix("@lid") && !hide.contains($0.jid) && !recent.contains($0.jid) && match($0.jid) }.sorted { $0.name!.localizedCaseInsensitiveCompare($1.name!) == .orderedAscending }.map(\.jid)
+        List {
+            if !recent.isEmpty { Section("Chats") { ForEach(recent, id: \.self, content: row) } }
+            if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.self, content: row) } }
+        }.listStyle(.plain).searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always))
+    }
+    private func row(_ j: String) -> some View {
+        Button { if let i = picked.firstIndex(of: j) { picked.remove(at: i) } else if picked.count < limit { picked.append(j) } else { app.toast = "You can pick up to \(limit)." } } label: {
+            HStack { Avatar(jid: j, size: 40); Text(app.title(j)); Spacer(); Image(systemName: picked.contains(j) ? "checkmark.circle.fill" : "circle").foregroundStyle(picked.contains(j) ? Theme.accent : Theme.faint) }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}

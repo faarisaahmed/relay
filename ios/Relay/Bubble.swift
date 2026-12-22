@@ -1,0 +1,477 @@
+import MapKit
+import SwiftUI
+
+struct RowView: View {
+    let row: Row
+    let chat: ChatModel?
+    var flash = false
+    let open: (Message) -> Void
+    @EnvironmentObject var app: AppModel
+
+    var body: some View {
+        content.fontDesign(Theme.design)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch row.kind {
+        case .day(let s): pill(s).padding(.vertical, 8)
+        case .unread(let n):
+            Text(n == 1 ? "1 unread message" : "\(n) unread messages").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
+                .padding(.horizontal, 14).padding(.vertical, 6).background(Theme.bar, in: Capsule()).frame(maxWidth: .infinity).padding(.vertical, 2).background(Theme.accent.opacity(0.12)).padding(.vertical, 8)
+        case .message(let m) where m.kind == "system":
+            pill(app.systemText(m.body)).padding(.vertical, 4)
+        case .message(let m):
+            let look = Style.shared.look, right = m.mine && !look.oneSide, faces = look.groupAvatars && row.group && !m.mine
+            HStack(alignment: .bottom, spacing: 6) {
+                if right { Spacer(minLength: look.margin) }
+                if faces { if row.last { Avatar(jid: m.sender, size: 28) } else { Color.clear.frame(width: 28, height: 1) } }
+                VStack(alignment: right ? .trailing : .leading, spacing: 0) {
+                    Bubble(m: m, row: row, chat: chat, right: right, open: open)
+                    if let r = m.reactions, !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
+                }
+                if !right { Spacer(minLength: look.margin) }
+            }
+            .padding(.horizontal, look.shape == "tail" ? 13 : 10).padding(.top, row.first ? look.gap + 5 : look.gap)
+            .background(flash ? Theme.accent.opacity(0.18) : .clear)
+            .animation(.easeOut(duration: 0.4), value: flash)
+        }
+    }
+
+    private func pill(_ s: String) -> some View {
+        Text(s).font(.caption.weight(.medium)).multilineTextAlignment(.center).foregroundStyle(Theme.faint)
+            .padding(.horizontal, 12).padding(.vertical, 5).background(Theme.chip, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, 36).frame(maxWidth: .infinity)
+    }
+
+    private func reactions(_ r: [Reaction]) -> some View {
+        var seen: [String] = []
+        for x in r where !seen.contains(x.emoji) { seen.append(x.emoji) }
+        return HStack(spacing: 2) {
+            Text(seen.prefix(4).joined()).font(.footnote)
+            if r.count > 1 { Text("\(r.count)").font(.caption2.weight(.medium)).foregroundStyle(Theme.faint) }
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.theirs, in: Capsule()).overlay(Capsule().stroke(Theme.canvas, lineWidth: 1.5))
+        .accessibilityLabel("Reactions: " + r.map { "\($0.emoji) from \(app.name($0.sender))" }.joined(separator: ", "))
+    }
+}
+
+struct Bubble: View {
+    let m: Message
+    let row: Row
+    let chat: ChatModel?
+    let right: Bool
+    let open: (Message) -> Void
+    @EnvironmentObject var app: AppModel
+    @Environment(\.colorScheme) var scheme
+    @ScaledMetric(relativeTo: .body) private var size = 17.0
+
+    private var look: Look { Style.shared.look }
+    private var ink: Theme.Ink { Theme.ink(mine: m.mine, dark: scheme == .dark) }
+    private var bare: Bool { !m.isRevoked && (m.kind == "sticker" || (look.bigEmoji && m.kind == "text" && m.quote == nil && m.link == nil && Formatter.isBigEmoji(m.body))) }
+    private var visual: Bool { !m.isRevoked && ["image", "video", "ptv"].contains(m.kind) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let s = row.sender {
+                Text(s).font(.footnote.weight(.semibold)).foregroundStyle(Theme.color(for: m.sender)).lineLimit(1)
+                    .padding(.horizontal, visual ? 7 : 0).padding(.top, visual ? 3 : 0).padding(.bottom, visual ? 4 : 2)
+            }
+            if m.forwarded ?? false, !m.isRevoked {
+                Label("Forwarded", systemImage: "arrowshape.turn.up.right").font(.caption2).foregroundStyle(ink.faint).padding(.horizontal, visual ? 7 : 0).padding(.bottom, 3)
+            }
+            if let q = m.quote, !m.isRevoked { QuoteView(q: q).onTapGesture { if q.chat == nil { chat?.go(to: q.id) } }.padding(.bottom, 4) }
+            content
+        }
+        .padding(.horizontal, bare ? 0 : visual ? 4 : 11).padding(.vertical, bare ? 0 : visual ? 4 : 7)
+        .clipShape(shape(tail: false))
+        .foregroundStyle(bare ? Color.primary : ink.text ?? .primary)
+        .environment(\.ink, bare ? nil : ink)
+        // Judged by the bubble's own colour, so any combination stays readable.
+        .environment(\.colorScheme, bare ? scheme : ink.dark ? .dark : .light)
+        .background {
+            if !bare {
+                let s = shape(tail: look.shape == "tail" && row.last)
+                if look.outline { s.stroke(Theme.faint.opacity(0.55), lineWidth: 1.6) }
+                s.fill(ink.fill)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func shape(tail: Bool) -> Corners { Corners(big: look.corner, small: look.shape == "joined" ? min(5, look.corner) : look.corner, mine: right, first: row.first, last: row.last, tail: tail) }
+
+    @ViewBuilder private var content: some View {
+        if m.isRevoked {
+            line(Text("\(Image(systemName: "nosign")) \(m.mine ? "You deleted this message" : "This message was deleted")").italic().foregroundColor(ink.faint))
+        } else {
+            switch m.kind {
+            case "text":
+                if bare {
+                    VStack(alignment: .trailing, spacing: 0) { Text(m.body).font(.system(size: 46)); Meta(m: m).padding(3).background(Theme.canvas.opacity(0.8), in: Capsule()) }
+                } else {
+                    if let l = m.link { LinkCard(l: l, id: m.id).padding(.bottom, 5) }
+                    words
+                }
+            case "image", "video", "ptv": VisualView(m: m, open: open); if !m.body.isEmpty { words.padding(.horizontal, 7).padding(.top, 5).padding(.bottom, 2) }
+            case "sticker": VStack(alignment: .trailing, spacing: 0) { StickerView(m: m, side: 150); Meta(m: m).padding(3).background(Theme.canvas.opacity(0.8), in: Capsule()) }
+            case "voice", "audio": VoiceView(m: m)
+            case "document": DocumentView(m: m, open: open); if !m.body.isEmpty { words.padding(.top, 5) }
+            case "location": PlaceView(m: m)
+            case "contact": ContactView(m: m)
+            case "poll": PollView(m: m, chat: chat)
+            default: line(Text(m.body.isEmpty ? "This kind of message can only be opened in WhatsApp." : m.body).italic().foregroundColor(ink.faint))
+            }
+        }
+    }
+
+    private var words: some View {
+        let names = (m.mentions ?? []).map { let n = app.name($0); return n.hasPrefix("~") ? String(n.dropFirst()) : n }
+        return line(Text(Formatter.rich(app.readable(m.body, m.mentions), names: names, key: "\(m.id)|\(m.edited ?? false)|\(m.body.hashValue)|\(row.names)|\(Style.shared.version)|\(scheme)", accent: ink.accent)))
+    }
+
+    /// Text with the time tucked into the end of the last line, or below it
+    /// when it doesn't fit. The invisible tail reserves exactly that space.
+    private func line(_ t: Text) -> some View {
+        (t + Text("\u{2004}\u{00A0}" + Meta.spacer(m)).font(.caption2).foregroundColor(.clear))
+            .font(.system(size: size * look.textScale)).fixedSize(horizontal: false, vertical: true).tint(ink.accent)
+            .overlay(alignment: .bottomTrailing) { Meta(m: m).offset(x: 2, y: 2) }
+    }
+}
+
+/// Time, edit and star marks, and delivery ticks.
+struct Meta: View {
+    let m: Message
+    var light = false
+    @Environment(\.ink) var ink
+    @ObservedObject private var style = Style.shared
+
+    static func spacer(_ m: Message) -> String {
+        Clock.time(m.date).replacingOccurrences(of: " ", with: "\u{00A0}") + (m.edited ?? false ? "\u{00A0}Edited" : "") + (m.isStarred ? "\u{00A0}★" : "") + (m.mine ? "\u{00A0}\u{00A0}✓✓" : "")
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if m.isStarred { Image(systemName: "star.fill").font(.system(size: 8)) }
+            if m.edited ?? false { Text("Edited") }
+            Text(Clock.time(m.date))
+            if m.mine { Ticks(status: m.status, light: light) }
+        }
+        .font(.caption2).foregroundStyle(light ? Color.white : ink?.faint ?? Theme.faint).lineLimit(1).fixedSize()
+    }
+}
+
+struct Ticks: View {
+    let status: Int
+    var light = false
+    @Environment(\.ink) var ink
+    var body: some View {
+        switch status {
+        case Status.failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityLabel("Not sent")
+        case Status.pending: Image(systemName: "clock").accessibilityLabel("Sending")
+        case Status.sent: Check().stroke(style: line).frame(width: 9, height: 8).accessibilityLabel("Sent")
+        default:
+            ZStack(alignment: .leading) {
+                Check().stroke(style: line).frame(width: 9, height: 8)
+                Check().stroke(style: line).frame(width: 9, height: 8).offset(x: 4.5)
+            }
+            .frame(width: 14, alignment: .leading)
+            .foregroundStyle(status >= Status.read ? (light ? Theme.read : ink?.read ?? Theme.read) : light ? .white : ink?.faint ?? Theme.faint)
+            .accessibilityLabel(status >= Status.read ? "Read" : "Delivered")
+        }
+    }
+    private var line: StrokeStyle { StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round) }
+    private struct Check: Shape {
+        func path(in r: CGRect) -> Path {
+            Path { p in
+                p.move(to: CGPoint(x: r.minX + 0.5, y: r.midY + 0.5))
+                p.addLine(to: CGPoint(x: r.minX + r.width * 0.36, y: r.maxY - 0.8))
+                p.addLine(to: CGPoint(x: r.maxX - 0.5, y: r.minY + 0.8))
+            }
+        }
+    }
+}
+
+/// Rounded on the outside, tighter where messages from one person stack up.
+struct Corners: Shape {
+    let big: CGFloat, small: CGFloat
+    let mine: Bool, first: Bool, last: Bool
+    var tail = false
+    func path(in r: CGRect) -> Path {
+        let top = first ? big : small, bottom = last ? big : small
+        let tl = mine ? big : top, tr = mine ? top : big, bl = mine ? big : bottom, br = mine ? bottom : big
+        let m = min(r.width, r.height) / 2
+        return Path { p in
+            p.move(to: CGPoint(x: r.midX, y: r.minY))
+            p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.midY), radius: min(tr, m))
+            p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.midX, y: r.maxY), radius: min(br, m))
+            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.midY), radius: min(bl, m))
+            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.midX, y: r.minY), radius: min(tl, m))
+            p.closeSubpath()
+            guard tail else { return }
+            if mine {
+                p.move(to: CGPoint(x: r.maxX, y: r.maxY - 15))
+                p.addQuadCurve(to: CGPoint(x: r.maxX + 6, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY - 4))
+                p.addQuadCurve(to: CGPoint(x: r.maxX - 15, y: r.maxY - 4), control: CGPoint(x: r.maxX - 5, y: r.maxY + 1))
+            } else {
+                p.move(to: CGPoint(x: r.minX + 15, y: r.maxY - 4))
+                p.addQuadCurve(to: CGPoint(x: r.minX - 6, y: r.maxY), control: CGPoint(x: r.minX + 5, y: r.maxY + 1))
+                p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - 15), control: CGPoint(x: r.minX, y: r.maxY - 4))
+            }
+            p.closeSubpath()
+        }
+    }
+}
+
+struct QuoteView: View {
+    let q: Quote
+    var fill = false
+    @Environment(\.ink) var ink
+    @EnvironmentObject var app: AppModel
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5).fill(Theme.color(for: q.sender)).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.name(q.sender) + (q.chat == statusChat ? " · Status" : "")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.color(for: q.sender)).lineLimit(1)
+                Text(app.systemText(q.text ?? "", at: true)).font(.footnote).foregroundStyle((ink?.faint ?? Theme.faint)).lineLimit(2)
+            }
+            if fill { Spacer(minLength: 0) }
+        }
+        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 5).padding(.leading, 6).padding(.trailing, 10)
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct LinkCard: View {
+    let l: LinkInfo
+    let id: String
+    @EnvironmentObject var app: AppModel
+    @Environment(\.ink) var ink
+    @Environment(\.openURL) var openURL
+    var body: some View {
+        Button { if let u = URL(string: l.url) { openURL(u) } } label: {
+            HStack(spacing: 10) {
+                if let i = app.files.thumb("link" + id, l.thumb) { Image(uiImage: i).resizable().scaledToFill().frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: 7)) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l.title ?? l.url).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    if let d = l.desc, !d.isEmpty { Text(d).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint)).lineLimit(2) }
+                    Text(URL(string: l.url)?.host ?? "").font(.caption2).foregroundStyle((ink?.faint ?? Theme.faint))
+                }
+                Spacer(minLength: 0)
+            }
+            .multilineTextAlignment(.leading).padding(8).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+        }.buttonStyle(.plain)
+    }
+}
+
+/// Photos and videos in the chat, sized before they load so nothing jumps.
+struct VisualView: View {
+    let m: Message
+    let open: (Message) -> Void
+    @EnvironmentObject var app: AppModel
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    private var size: CGSize {
+        let w = CGFloat(max(m.media?.w ?? 0, 0)), h = CGFloat(max(m.media?.h ?? 0, 0)), wide: CGFloat = 262
+        guard m.kind != "ptv" else { return CGSize(width: 210, height: 210) }
+        guard w > 0, h > 0 else { return CGSize(width: wide, height: 200) }
+        return CGSize(width: wide, height: min(max(wide * h / w, 120), 340))
+    }
+    private var side: CGFloat { max(size.width, size.height) * 3 }
+    private var video: Bool { m.kind != "image" }
+
+    var body: some View {
+        ZStack {
+            Theme.chip
+            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") {
+                Image(uiImage: i).resizable().scaledToFill()
+            } else if let t = app.files.thumb(m.id, m.media?.thumb) {
+                Image(uiImage: t).resizable().scaledToFill().blur(radius: 7)
+            }
+            if let p = app.uploads[m.id] {
+                ProgressView(value: p).progressViewStyle(.circular).tint(.white).padding(12).background(.black.opacity(0.45), in: Circle())
+            } else if m.viewOnce ?? false {
+                Label("Open on your phone", systemImage: "1.circle").font(.footnote.weight(.medium)).foregroundStyle(.white).padding(9).background(.black.opacity(0.5), in: Capsule())
+            } else if video {
+                Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).padding(15).background(.black.opacity(0.45), in: Circle())
+            } else if failed {
+                Label("Tap to load", systemImage: "arrow.down.circle").font(.footnote.weight(.medium)).foregroundStyle(.white).padding(9).background(.black.opacity(0.5), in: Capsule())
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .bottomLeading) { if video, let d = m.media?.duration, d > 0 { Text(m.media?.gif ?? false ? "GIF" : Clock.length(d)).font(.caption2).foregroundStyle(.white).padding(7).shadow(radius: 2) } }
+        .overlay(alignment: .bottomTrailing) { if m.body.isEmpty { Meta(m: m, light: true).padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.35), in: Capsule()).padding(5) } }
+        .clipShape(RoundedRectangle(cornerRadius: m.kind == "ptv" ? 105 : 13))
+        .contentShape(Rectangle())
+        .onTapGesture { if failed { failed = false; Task { await load() } } else if m.viewOnce != true { open(m) } }
+        .task(id: m.id) { await load() }
+        .accessibilityLabel(video ? "Video" : "Photo").accessibilityAddTraits(.isButton)
+    }
+
+    private func load() async {
+        guard !video, m.viewOnce != true, image == nil else { return }
+        do { image = try await app.files.image(m, side: side, app.api) } catch is CancellationError {} catch { failed = true }
+    }
+}
+
+struct StickerView: View {
+    let m: Message
+    let side: CGFloat
+    @EnvironmentObject var app: AppModel
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side * 2.5))") { Animated(image: i) } else { RoundedRectangle(cornerRadius: 18).fill(Theme.chip.opacity(0.6)) }
+        }
+        .frame(width: side, height: side)
+        .task(id: m.id) { image = try? await app.files.image(m, side: side * 2.5, app.api) }
+        .accessibilityLabel("Sticker")
+    }
+    struct Animated: UIViewRepresentable {
+        let image: UIImage
+        func makeUIView(context: Context) -> UIImageView {
+            let v = UIImageView()
+            v.contentMode = .scaleAspectFit
+            v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+            return v
+        }
+        func updateUIView(_ v: UIImageView, context: Context) { if v.image !== image { v.image = image } }
+    }
+}
+
+struct DocumentView: View {
+    let m: Message
+    let open: (Message) -> Void
+    @EnvironmentObject var app: AppModel
+    @State private var busy = false
+    @Environment(\.ink) var ink
+    private var tint: Color { ink?.accent ?? Theme.accent }
+    var body: some View {
+        Button { busy = true; open(m); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { busy = false } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.fill").font(.title2).foregroundStyle(tint).frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.media?.file ?? "Document").font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text([((m.media?.file ?? "") as NSString).pathExtension.uppercased(), m.media?.size.map(fileSize) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint))
+                }
+                Spacer(minLength: 4)
+                if let p = app.uploads[m.id] { ProgressView(value: p).progressViewStyle(.circular) } else if busy && !app.files.has(m) { ProgressView() }
+            }
+            .frame(width: 236).padding(.vertical, 3)
+        }.buttonStyle(.plain)
+        if m.body.isEmpty { HStack { Spacer(); Meta(m: m) }.frame(width: 236) }
+    }
+}
+
+struct PlaceView: View {
+    let m: Message
+    @Environment(\.ink) var ink
+    @Environment(\.openURL) var openURL
+    @Environment(\.colorScheme) var scheme
+    @State private var map: UIImage?
+    var body: some View {
+        if let l = m.location {
+            Button { if let u = URL(string: "https://maps.apple.com/?ll=\(l.lat),\(l.lng)&q=\((l.name ?? "Location").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")") { openURL(u) } } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    ZStack {
+                        Theme.chip
+                        if let map { Image(uiImage: map).resizable().scaledToFill() }
+                        Image(systemName: "mappin.circle.fill").font(.title).foregroundStyle(.white, .red)
+                    }.frame(width: 240, height: 130).clipShape(RoundedRectangle(cornerRadius: 10))
+                    if l.live ?? false { Text("Live location").font(.subheadline.weight(.medium)) }
+                    if let n = l.name { Text(n).font(.subheadline.weight(.medium)) }
+                    if let a = l.addr { Text(a).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint)) }
+                    HStack { Spacer(); Meta(m: m) }
+                }.frame(width: 240)
+            }.buttonStyle(.plain)
+            .task(id: m.id + "\(scheme)") {
+                let o = MKMapSnapshotter.Options()
+                o.traitCollection = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+                o.region = MKCoordinateRegion(center: .init(latitude: l.lat, longitude: l.lng), latitudinalMeters: 700, longitudinalMeters: 700)
+                o.size = CGSize(width: 240, height: 130)
+                map = try? await MKMapSnapshotter(options: o).start().image
+            }
+        }
+    }
+}
+
+struct PollView: View {
+    let m: Message
+    let chat: ChatModel?
+    @EnvironmentObject var app: AppModel
+    @State private var voters = false
+    @Environment(\.ink) var ink
+    private var tint: Color { ink?.accent ?? Theme.accent }
+    var body: some View {
+        if let p = m.poll {
+            let total = Set(p.options.flatMap { $0.voters ?? [] }).count
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.name).font(.body.weight(.semibold))
+                    Text(p.multi ?? false ? "Choose one or more" : "Choose one").font(.caption).foregroundStyle((ink?.faint ?? Theme.faint))
+                }
+                ForEach(p.options, id: \.name) { o in
+                    let n = o.voters?.count ?? 0, mine = o.voters?.contains(app.me) ?? false
+                    Button { Haptic.pick(); chat?.vote(m, o.name) } label: {
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: mine ? "checkmark.circle.fill" : "circle").foregroundStyle(mine ? tint : (ink?.faint ?? Theme.faint))
+                            VStack(spacing: 5) {
+                                HStack(alignment: .top) { Text(o.name).font(.subheadline).multilineTextAlignment(.leading); Spacer(); Text("\(n)").font(.caption.monospacedDigit()).foregroundStyle((ink?.faint ?? Theme.faint)) }
+                                GeometryReader { g in
+                                    ZStack(alignment: .leading) { Capsule().fill(Color.primary.opacity(0.1)); Capsule().fill(tint).frame(width: total == 0 ? 0 : g.size.width * CGFloat(n) / CGFloat(total)) }
+                                }.frame(height: 5)
+                            }
+                        }
+                    }.buttonStyle(.plain).animation(.easeOut(duration: 0.25), value: n)
+                }
+                HStack {
+                    if total > 0 { Button("View votes") { voters = true }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
+                    Spacer()
+                    Meta(m: m)
+                }
+            }
+            .frame(width: 246)
+            .sheet(isPresented: $voters) {
+                NavigationStack {
+                    List(p.options, id: \.name) { o in
+                        Section("\(o.name) (\(o.voters?.count ?? 0))") { ForEach(o.voters ?? [], id: \.self) { v in HStack { Avatar(jid: v, size: 34); Text(app.name(v)) } } }
+                    }
+                    .navigationTitle(p.name).navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { voters = false } }
+                }.environmentObject(app)
+            }
+        }
+    }
+}
+
+struct ContactView: View {
+    let m: Message
+    @EnvironmentObject var app: AppModel
+    @Environment(\.ink) var ink
+    private var tint: Color { ink?.accent ?? Theme.accent }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array((m.contacts ?? []).enumerated()), id: \.offset) { _, c in
+                let n = Self.number(c.vcard)
+                HStack(spacing: 10) {
+                    Avatar(jid: n.jid ?? c.name, size: 38, label: c.name)
+                    VStack(alignment: .leading) { Text(c.name).font(.subheadline.weight(.medium)); if let s = n.shown { Text(s).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint)) } }
+                    Spacer(minLength: 0)
+                    if let j = n.jid { Button("Message") { app.path.append(.chat(j)) }.font(.footnote.weight(.semibold)).buttonStyle(.borderless).foregroundStyle(tint) }
+                }
+            }
+            HStack { Spacer(); Meta(m: m) }
+        }.frame(width: 246)
+    }
+
+    static func number(_ v: String) -> (jid: String?, shown: String?) {
+        for l in v.components(separatedBy: .newlines) where l.uppercased().contains("TEL") {
+            let shown = l.split(separator: ":").last.map(String.init)
+            if let r = l.range(of: "waid=") {
+                let d = l[r.upperBound...].prefix(while: \.isNumber)
+                if !d.isEmpty { return (d + "@s.whatsapp.net", shown) }
+            }
+            return (nil, shown)
+        }
+        return (nil, nil)
+    }
+}

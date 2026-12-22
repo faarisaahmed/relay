@@ -1,0 +1,143 @@
+import LocalAuthentication
+import SwiftUI
+import UserNotifications
+
+@main
+struct RelayApp: App {
+    @UIApplicationDelegateAdaptor(Delegate.self) var delegate
+    @StateObject private var app = AppModel.shared
+    @StateObject private var style = Style.shared
+    @Environment(\.scenePhase) var phase
+    @AppStorage("lock") private var lock = false
+    @State private var locked = UserDefaults.standard.bool(forKey: "lock")
+
+    var body: some Scene {
+        WindowGroup {
+            Root().environmentObject(app).tint(Theme.accent).fontDesign(Theme.design)
+                .preferredColorScheme(["light": .light, "dark": .dark][style.prefs.mode])
+                #if PREVIEW
+                .task { await Preview.run(app) }
+                #endif
+                .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
+                .overlay(alignment: .top) { Toast(text: $app.toast) }
+        }
+        .onChange(of: phase) { p in
+            switch p {
+            case .active: app.start()
+            case .background:
+                if lock { locked = true }
+                app.stop() // so the Mac knows to send notifications
+                app.cache.flush()
+                style.save()
+            default: break
+            }
+        }
+    }
+}
+
+struct Root: View {
+    @EnvironmentObject var app: AppModel
+    var body: some View {
+        if !app.paired { PairView() } else {
+            TabView(selection: $app.tab) {
+                Group {
+                NavigationStack(path: $app.path) {
+                    Group { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
+                        .navigationDestination(for: Route.self) { r in
+                            switch r {
+                            case .chat(let j): ChatView(jid: j, app: app).id(j)
+                            case .info(let j): InfoView(jid: j)
+                            case .archived: Archived()
+                            case .starred: Starred()
+                            case .gallery(let j): Gallery(jid: j)
+                            }
+                        }
+                }
+                .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0).badge(app.list.filter { $0.hasUnread && !$0.isMuted }.count)
+                if Style.shared.prefs.statusTab { NavigationStack { StatusList() }.tabItem { Label("Status", systemImage: "circle.dashed") }.tag(1) }
+                NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
+                }.toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
+            }
+        }
+    }
+}
+
+struct Toast: View {
+    @Binding var text: String?
+    var body: some View {
+        Group {
+            if let t = text {
+                Text(t).font(.subheadline.weight(.medium)).multilineTextAlignment(.center).padding(.horizontal, 16).padding(.vertical, 11).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).shadow(color: .black.opacity(0.15), radius: 8, y: 2).padding(.horizontal, 24).padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity)).onTapGesture { text = nil }
+                    .task(id: t) { try? await Task.sleep(nanoseconds: 3_500_000_000); if !Task.isCancelled { text = nil } }
+            }
+        }.animation(.spring(response: 0.3), value: text)
+    }
+}
+
+struct LockScreen: View {
+    @Binding var locked: Bool
+    @Environment(\.scenePhase) var phase
+    var body: some View {
+        ZStack {
+            Theme.canvas.ignoresSafeArea()
+            VStack(spacing: 18) { Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Theme.accent); if locked { Button("Unlock", action: unlock).buttonStyle(.borderedProminent) } }
+        }.onAppear(perform: unlock).onChange(of: phase) { if $0 == .active { unlock() } }
+    }
+    private func unlock() {
+        guard locked, phase == .active else { return }
+        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your chats") { ok, _ in if ok { DispatchQueue.main.async { locked = false } } }
+    }
+}
+
+@MainActor
+final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let c = UNUserNotificationCenter.current()
+        c.delegate = self
+        let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
+        c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])
+        c.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        return true
+    }
+
+    func application(_ a: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken t: Data) {
+        let hex = t.map { String(format: "%02x", $0) }.joined()
+        // Builds installed directly use Apple's test push service.
+        let dev = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision").flatMap { try? String(contentsOfFile: $0, encoding: .isoLatin1) }?.contains("<string>development</string>") ?? false
+        Task { @MainActor in try? await AppModel.shared.api?.act("device", ["token": .s(hex), "sandbox": .b(dev)]) }
+    }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
+        let chat = n.request.content.userInfo["chat"] as? String
+        let showing = AppModel.shared.visibleChat
+        return chat != nil && chat == showing ? [] : [.banner, .sound, .list]
+    }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        guard let chat = r.notification.request.content.userInfo["chat"] as? String else { return }
+        let app = AppModel.shared
+        switch r.actionIdentifier {
+        case "REPLY":
+            guard let t = (r as? UNTextInputNotificationResponse)?.userText, !t.isEmpty, let api = app.api else { return }
+            let bg = Background("reply")
+            do {
+                let _: Message = try await api.post("send", SendRequest(chat: chat, text: t))
+                try await api.act("read", ["chat": .s(chat), "quiet": .b(Style.shared.prefs.hideRead)])
+            } catch {
+                let n = UNMutableNotificationContent()
+                n.title = "Reply not sent"
+                n.body = error.localizedDescription
+                n.userInfo = ["chat": chat]
+                try? await c.add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil))
+            }
+            bg.end()
+        case "READ":
+            let bg = Background("read")
+            try? await app.api?.act("read", ["chat": .s(chat), "quiet": .b(Style.shared.prefs.hideRead)])
+            bg.end()
+        default: app.show(chat: chat)
+        }
+    }
+}

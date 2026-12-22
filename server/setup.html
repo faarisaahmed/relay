@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Relay setup</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f3ef; --fg: #1d2421; --dim: #66706b; --card: #fff; --line: #dcdcd4; --ok: #0f7a5a }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131715; --fg: #e9ece9; --dim: #97a19c; --card: #1c211f; --line: #2e3532; --ok: #4cc39a } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 -apple-system, system-ui, sans-serif }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px }
+  h1 { font-size: 28px; margin: 0 0 4px } h2 { font-size: 18px; margin: 0 0 8px }
+  p { margin: 0 0 16px; color: var(--dim) }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; margin-top: 32px }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px }
+  img { width: 100%; max-width: 300px; display: block; margin: 0 auto; background: #fff; border-radius: 8px; image-rendering: pixelated }
+  .done { color: var(--ok); font-weight: 600 } [hidden] { display: none }
+</style>
+<main>
+  <h1>Relay setup</h1>
+  <p id="status">Checking…</p>
+  <div class="row">
+    <section>
+      <h2>1. Link WhatsApp to this Mac</h2>
+      <p>On your phone, open WhatsApp, then Settings › Linked Devices › Link a Device, and scan this.</p>
+      <img id="link" alt="WhatsApp linking code" hidden>
+      <div id="linked" class="done" hidden></div>
+    </section>
+    <section>
+      <h2>2. Pair the Relay app</h2>
+      <p>Open Relay on your iPhone and scan this. It gives full access to your chats, so keep it private.</p>
+      <img id="pair" alt="Relay pairing code">
+    </section>
+  </div>
+</main>
+<script>
+  const k = location.search, $ = id => document.getElementById(id)
+  $('pair').src = '/pair.png' + k
+  async function tick() {
+    try {
+      const s = await (await fetch('/state' + k)).json(), linked = s.wa === 'connected'
+      $('status').textContent = s.detail || (linked ? `Connected to WhatsApp${s.syncing ? `, importing history (${s.syncing}%)` : ''}. ${s.phones ? 'Your phone is connected.' : 'Relay is not open on your phone.'}` : s.wa === 'unlinked' ? 'Waiting for you to link WhatsApp.' : 'Connecting to WhatsApp…')
+      $('linked').hidden = !linked; $('linked').textContent = `Linked as ${s.name || ''} +${s.me}`
+      $('link').hidden = !s.qr
+      if (s.qr) $('link').src = '/link.png' + k + '&t=' + Date.now()
+    } catch { $('status').textContent = 'The bridge is not running. Start it with ./relay.sh start' }
+  }
+  tick(); setInterval(tick, 3000)
+</script>
+</html>

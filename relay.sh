@@ -1,0 +1,85 @@
+#!/bin/zsh
+# Runs the Relay bridge on this Mac, all the time, starting at login.
+set -e
+cd "${0:A:h}"
+DIR=${RELAY_DIR:-$HOME/Library/Application Support/Relay}
+LABEL=${RELAY_LABEL:-relay.bridge}
+PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
+BIN=$DIR/bin/relay
+UI=gui/$(id -u)
+
+usage() {
+  cat <<U
+./relay.sh setup      build, start, and open the page with the two codes to scan
+./relay.sh start      start it (it also starts by itself at login)
+./relay.sh stop       stop it until the next start or login
+./relay.sh status     is it running?
+./relay.sh pair       show the pairing code for the phone here
+./relay.sh logs       follow the log
+./relay.sh update     get the newest WhatsApp protocol code, test it, and restart
+./relay.sh uninstall  stop it and remove it from login (your chats stay on disk)
+U
+}
+
+need() { command -v $1 >/dev/null || { print "Relay needs $1. Install it with: brew install $2"; exit 1; } }
+
+build() {
+  need go go; need ffmpeg ffmpeg; need cwebp webp
+  mkdir -p "$DIR/bin"; chmod 700 "$DIR"
+  (cd server && CGO_ENABLED=1 go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o "$BIN.new" .)
+  mv "$BIN.new" "$BIN"
+}
+
+running() { launchctl print $UI/$LABEL 2>/dev/null | grep -q 'state = running'; }
+
+stop() {
+  launchctl bootout $UI/$LABEL 2>/dev/null || true
+  for i in {1..50}; do launchctl print $UI/$LABEL >/dev/null 2>&1 || return 0; sleep 0.1; done
+}
+
+start() {
+  [[ -x $BIN ]] || build
+  mkdir -p $HOME/Library/LaunchAgents
+  local args="" a
+  for a in /usr/bin/caffeinate -i "$BIN" -dir "$DIR" ${=RELAY_ARGS} run; do args+="<string>${${a//&/&amp;}//</&lt;}</string>"; done
+  # caffeinate keeps the Mac from idling to sleep while the bridge runs.
+  cat > $PLIST <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$LABEL</string>
+<key>ProgramArguments</key><array>$args</array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>5</integer>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>$DIR/relay.log</string><key>StandardErrorPath</key><string>$DIR/relay.log</string>
+</dict></plist>
+P
+  stop
+  # The log only matters for recent problems, so don't let it grow forever.
+  [[ -f "$DIR/relay.log" && $(stat -f %z "$DIR/relay.log") -gt 5000000 ]] && : > "$DIR/relay.log"
+  launchctl bootstrap $UI $PLIST
+  for i in {1..80}; do running && nc -z 127.0.0.1 $(port) 2>/dev/null && { print "Relay is running."; return; }; sleep 0.25; done
+  print "Relay didn't start. The end of its log:"; tail -5 "$DIR/relay.log"; exit 1
+}
+
+port() { sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$DIR/config.json" 2>/dev/null | head -1 | grep . || print 8787; }
+
+case ${1:-} in
+  setup) build; start; url=$("$BIN" -dir "$DIR" setup-url 2>/dev/null); print "Opening $url"; [[ -n $RELAY_NO_OPEN ]] || open "$url" ;;
+  start) start ;;
+  stop) stop; print "Relay is stopped." ;;
+  status) if running; then print "Relay is running."; tail -3 "$DIR/relay.log"; else print "Relay is not running."; exit 1; fi ;;
+  pair) "$BIN" -dir "$DIR" pair 2>/dev/null ;;
+  logs) tail -n 60 -f "$DIR/relay.log" ;;
+  update)
+    cp server/go.mod server/go.mod.old; cp server/go.sum server/go.sum.old
+    if (cd server && go get go.mau.fi/whatsmeow@latest && go mod tidy && go test -tags sqlite_fts5 .); then
+      rm server/go.mod.old server/go.sum.old; build; start
+    else
+      mv server/go.mod.old server/go.mod; mv server/go.sum.old server/go.sum
+      print "The update didn't pass its tests, so nothing was changed."; exit 1
+    fi ;;
+  uninstall) stop; rm -f $PLIST; print "Removed from login. Your chats are still in: $DIR" ;;
+  *) usage ;;
+esac
