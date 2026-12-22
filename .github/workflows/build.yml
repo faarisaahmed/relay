@@ -5,7 +5,11 @@ on: [push, workflow_dispatch]
 permissions: { contents: read }
 jobs:
   ios:
-    runs-on: macos-latest
+    # Two kinds of Mac, because GitHub sometimes runs out of one. Either result works.
+    strategy:
+      fail-fast: false
+      matrix: { mac: [macos-26-intel, macos-26] }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -14,8 +18,8 @@ jobs:
         run: >
           set -o pipefail; xcodebuild -project ios/Relay.xcodeproj -scheme Relay -configuration Release
           -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-          CURRENT_PROJECT_VERSION=${{ github.run_number }} build | grep -E 'error|warning:|BUILD' 
+          CURRENT_PROJECT_VERSION=${{ github.run_number }} build | grep -E 'error|warning:|BUILD'
       - name: Package
         run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Relay.app Payload/ && zip -qry Relay.ipa Payload
       - uses: actions/upload-artifact@v4
-        with: { name: Relay, path: Relay.ipa }
+        with: { name: "Relay-${{ matrix.mac }}", path: Relay.ipa }
