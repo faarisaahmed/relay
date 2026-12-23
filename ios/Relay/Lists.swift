@@ -284,20 +284,41 @@ struct NewChat: View {
     @State private var busy = false
     @State private var error: String?
     @State private var group = false
+    @State private var asking = false
+    @State private var key = ""
     var body: some View {
         NavigationStack {
             let people = app.contacts.values.filter { $0.name != nil && !$0.jid.hasSuffix("@lid") && (q.isEmpty || $0.name!.localizedCaseInsensitiveContains(q) || (!q.filter(\.isNumber).isEmpty && $0.jid.contains(q.filter(\.isNumber)))) }.sorted { $0.name!.localizedCaseInsensitiveCompare($1.name!) == .orderedAscending }
             List {
                 if q.isEmpty { NavigationLink { NewGroup { dismiss() } } label: { Label("New group", systemImage: "person.2") } }
-                if q.filter(\.isNumber).count > 6 { Button { lookup() } label: { HStack { Label("Message \(q)", systemImage: "phone"); if busy { Spacer(); ProgressView() } } } }
+                if q.isEmpty {
+                    Button { dismiss(); app.show(chat: .metaAI) } label: { Label("Ask Meta AI", systemImage: "sparkles") }
+                    Button { dismiss(); app.push(.broadcasts) } label: { Label("Broadcast lists", systemImage: "megaphone") }
+                }
+                if isUsername { Button { find("") } label: { HStack { Label("Find @\(handle)", systemImage: "at"); if busy { Spacer(); ProgressView() } } } }
+                if q.filter(\.isNumber).count > 6 && !isUsername { Button { lookup() } label: { HStack { Label("Message \(q)", systemImage: "phone"); if busy { Spacer(); ProgressView() } } } }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 ForEach(people, id: \.jid) { p in Button { go(p.jid) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain) }
             }.listStyle(.plain)
-                .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, or number with country code")
+                .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, number or @username").textInputAutocapitalization(.never)
+                .alert("@\(handle) uses a key", isPresented: $asking) { TextField("Key", text: $key).textInputAutocapitalization(.characters); Button("Continue") { find(key) }; Button("Cancel", role: .cancel) {} } message: { Text("Ask them for the short code people need to write to them.") }
                 .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
+        }.tint(Theme.accent)
     }
     private func go(_ j: String) { dismiss(); app.show(chat: j) }
+    private var handle: String { let t = q.trimmingCharacters(in: .whitespaces); return t.hasPrefix("@") ? String(t.dropFirst()) : t }
+    private var isUsername: Bool { q.trimmingCharacters(in: .whitespaces).hasPrefix("@") && handle.count > 2 }
+    private func find(_ k: String) {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false; key = "" }
+            do {
+                guard let r: FoundUser = try await app.api?.get("username/find", ["q": handle, "key": k]) else { return }
+                if let j = r.jid, !j.isEmpty { go(j) } else if r.key ?? false { asking = true }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
     private func lookup() {
         busy = true
         error = nil

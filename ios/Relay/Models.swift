@@ -115,6 +115,8 @@ extension String {
     var group: String { split(separator: "/").first.map(String.init) ?? self }
     var root: String { split(separator: "/").last.map(String.init) ?? self }
     var isGroup: Bool { group.hasSuffix("@g.us") }
+    var isCallLink: Bool { hasPrefix("https://call.whatsapp.com/") }
+    static let metaAI = "13135550002@s.whatsapp.net"
 }
 
 struct Location: Codable, Equatable {
@@ -211,6 +213,10 @@ struct GroupInfo: Codable, Equatable {
 struct Person: Codable { var jid: String; var about: String?; var blocked: Bool?; var groups: [String]? }
 struct ReceiptInfo: Codable, Identifiable { var user: String; var delivered: Int64?; var read: Int64?; var id: String { user } }
 struct ChannelInfo: Codable, Equatable { var jid: String; var name: String; var about: String?; var followers: Int?; var verified: Bool?; var admin: Bool?; var following: Bool; var link: String? }
+struct Gif: Codable, Equatable, Identifiable { var id: String; var w: Int; var h: Int; var small: String; var video: String; var title: String? }
+struct Gifs: Codable { var ready: Bool; var list: [Gif]? }
+struct Username: Codable, Equatable { var name: String; var reserved: Bool?; var others: [String]? }
+struct FoundUser: Codable { var jid: String?; var key: Bool? }
 struct Removed: Codable { var chat: String; var id: String? }
 
 struct Delta: Codable {

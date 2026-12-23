@@ -181,10 +181,11 @@ struct FollowChannel: View {
     var body: some View {
         NavigationStack {
             Form {
+                ChannelSearch { found = $0 }
                 Section {
                     TextField("https://whatsapp.com/channel/…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(look)
                     if UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings { Button("Paste link") { link = UIPasteboard.general.string ?? link; look() } }
-                } footer: { Text("Paste a channel's link. Channels often share it on their website or social pages.") }
+                } footer: { Text("Or paste a channel's link.") }
                 if let error { Text(error).foregroundStyle(.red) }
                 if let f = found {
                     Section {

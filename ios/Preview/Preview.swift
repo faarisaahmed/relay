@@ -44,6 +44,10 @@ enum Preview {
             case "updates": await Flow(app).updates(); continue
             case "news": app.tab = 1; app.updates = [.chat(p[1])]
             case "newsinfo": app.tab = 1; app.updates = [.info(p[1])]
+            case "calls2": app.tab = 4
+            case "broadcast": Style.shared.prefs.broadcasts = [Broadcast(name: "Neighbours", people: ["15550100000@s.whatsapp.net", "15550100001@s.whatsapp.net", "15550100002@s.whatsapp.net"])]; app.tab = 0; app.path = [.broadcasts]
+            case "party": await Flow(app).party()
+            case "more": await Flow(app).more(); continue
             case "groups": await Flow(app).groups(); continue
             case "place": app.tab = 3; app.places = [.community(p[1])]
             case "placeinfo": app.tab = 3; app.places = [.info(p[1])]
@@ -110,6 +114,11 @@ enum Preview {
         case "mystatus": v = AnyView(StatusPreview())
         case "join": v = AnyView(InviteSheet(ref: .init(code: "x")))
         case "once": v = AnyView(OnceView(m: onceShown!))
+        case "gifs": v = AnyView(GifPicker { _, _ in })
+        case "trip": v = AnyView(ArrivalMaker(chat: "15550100000@s.whatsapp.net"))
+        case "follow2": v = AnyView(FollowChannel())
+        case "newchat": v = AnyView(NewChat())
+        case "link": v = AnyView(LinkSheet(url: "https://call.whatsapp.com/video/demo123"))
         case "mac": v = AnyView(MacView())
         case "profile": v = AnyView(ProfileView())
         case "event": v = AnyView(EventMaker { _ in })

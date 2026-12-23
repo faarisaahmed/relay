@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published var tab = 0
     @Published var toast: String?
     @Published var invitation: InviteRef?
+    @Published var recents: [Route] = [] // the Calls tab
     @Published var shared: ChatView.Doc? // a file opened from another app
     var carry: Message? // quoted when the next chat opens, for private replies
     var jumpTo: String? // message to show when the next chat opens
@@ -66,7 +67,7 @@ final class AppModel: ObservableObject {
         (seq, epoch) = (s.seq, s.epoch)
         rebuild()
         let first = Style.shared.prefs
-        tab = first.startTab == 1 && !first.statusTab || first.startTab == 3 && !first.communityTab ? 0 : first.startTab
+        tab = first.startTab == 1 && !first.statusTab || first.startTab == 3 && !first.communityTab || first.startTab == 4 && !first.callsTab ? 0 : first.startTab
         try? FileManager.default.removeItem(at: Files.once) // view-once media never outlives the app
         if let p = Pairing.load() { api = API(p); paired = true }
     }
@@ -211,6 +212,9 @@ final class AppModel: ObservableObject {
             presence[j] = Presence(online: e.online ?? false, lastSeen: e.lastSeen.map { Date(timeIntervalSince1970: Double($0) / 1000) })
         case "call":
             if let c = try? JSONDecoder().decode(LiveCall.self, from: d) { Calls.shared.update(c) }
+        case "callReaction":
+            struct Said: Decodable { var id: String; var sender: String; var emoji: String }
+            if let s = try? JSONDecoder().decode(Said.self, from: d), Calls.shared.call?.id == s.id { Calls.shared.show(s.emoji, from: s.sender) }
         default: break
         }
     }
@@ -581,7 +585,7 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
 
 extension AppModel {
     /// Opens a page on whichever tab is showing.
-    func push(_ r: Route) { if tab == 1 { updates.append(r) } else if tab == 3 { places.append(r) } else { if tab != 0 { tab = 0 }; path.append(r) } }
+    func push(_ r: Route) { if tab == 1 { updates.append(r) } else if tab == 3 { places.append(r) } else if tab == 4 { recents.append(r) } else { if tab != 0 { tab = 0 }; path.append(r) } }
 
     /// Sends prepared photos and videos, the caption on the first.
     func send(_ drafts: [Draft], caption: String, to chat: String) {
@@ -596,7 +600,7 @@ extension AppModel {
     }
 }
 
-enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup, locked }
+enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup, locked, calls, broadcasts }
 
 /// Resumes a continuation exactly once.
 final class Once<T> {

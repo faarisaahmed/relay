@@ -266,6 +266,22 @@ func (a *App) Routes() http.Handler {
 		return map[string]string{"code": code}, err
 	})
 	on("GET /v1/call", quick, func(context.Context, *http.Request) (any, error) { return a.phone.Current(), nil })
+	on("GET /v1/calls", quick, func(context.Context, *http.Request) (any, error) { return a.store.Calls() })
+	act("/v1/call/link", func(ctx context.Context, t *target) (any, error) {
+		u, err := a.phone.CallLink(ctx, t.On)
+		return map[string]string{"link": u}, err
+	})
+	on("GET /v1/username", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) { return a.MyUsername(ctx) })
+	act("/v1/username", func(ctx context.Context, t *target) (any, error) { return a.SetUsername(ctx, t.Text) })
+	on("GET /v1/username/find", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.FindUsername(ctx, r.URL.Query().Get("q"), r.URL.Query().Get("key"))
+	})
+	on("GET /v1/channels", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.FindChannels(ctx, r.URL.Query().Get("q"))
+	})
+	on("GET /v1/gifs", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) { return a.Gifs(ctx, r.URL.Query().Get("q")) })
+	act("/v1/gifs/key", func(ctx context.Context, t *target) (any, error) { return nil, a.SetGifKey(ctx, t.Text) })
+	mux.HandleFunc("GET /v1/gifs/file", a.GifFile)
 	act("/v1/call", func(ctx context.Context, t *target) (any, error) { return a.phone.Act(ctx, t) })
 	act("/v1/unlink", func(ctx context.Context, _ *target) (any, error) { return nil, a.Unlink(ctx) })
 	on("POST /v1/group", 90*time.Second, func(ctx context.Context, r *http.Request) (any, error) {

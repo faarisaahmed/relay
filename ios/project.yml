@@ -32,7 +32,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
-        UIBackgroundModes: [audio, voip, fetch]
+        UIBackgroundModes: [audio, voip, fetch, location]
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).check"]
         NSSpeechRecognitionUsageDescription: Turn voice messages into text, on this iPhone only.
         NSCalendarsUsageDescription: Add events from your chats to your calendar.
@@ -50,6 +50,7 @@ targets:
         NSCameraUsageDescription: Scan the pairing code, take photos or videos to send, and make video calls.
         NSMicrophoneUsageDescription: Make calls, and record voice messages and sound for videos.
         NSLocationWhenInUseUsageDescription: Share your location in a chat when you choose to.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Tell someone when you arrive, or keep them posted on the way, after you ask for it in a chat.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your chats.
         NSFaceIDUsageDescription: Unlock your chats.
 schemes:

@@ -50,7 +50,7 @@ func (a *App) startDemo() {
 	n := 0
 	add := func(t *Tx, chat, from string, ago time.Duration, m Message) *Message {
 		n++
-		m.ID, m.Chat, m.Sender, m.FromMe, m.TS = fmt.Sprintf("DEMO%08d", n), chat, from, from == demoMe, now.Add(-ago).UnixMilli()
+		m.ID, m.Chat, m.Sender, m.FromMe, m.TS = m.ID+fmt.Sprintf("DEMO%08d", n), chat, from, from == demoMe, now.Add(-ago).UnixMilli()
 		if m.Kind == "" {
 			m.Kind = "text"
 		}
@@ -148,7 +148,13 @@ func (a *App) startDemo() {
 		add(t, p(1), p(1), 30*hr, Message{Kind: "document", Media: &Media{Mime: "application/pdf", File: "Boiler warranty.pdf", Size: 482113}})
 		add(t, p(1), demoMe, 29*hr, Message{Text: "Got it, thanks Dad"})
 		add(t, p(1), p(1), 28*hr, Message{Text: "Call your mother"})
-		add(t, p(1), "", 6*hr, Message{Kind: "system", Text: "📞 Missed voice call"})
+		add(t, p(1), p(1), 6*hr, Message{ID: "call-", Kind: "system", Text: "📞 Missed voice call"})
+		add(t, maya, demoMe, 27*hr, Message{ID: "call-", Kind: "system", Text: "📹 Video call · 12:40"})
+		add(t, p(3), p(3), 3*day+2*hr, Message{ID: "call-", Kind: "system", Text: "📞 Voice call · 3:05"})
+		odd := "15550177777@s.whatsapp.net" // nobody Sam knows
+		t.SetContact(odd, "", "Delivery Support")
+		add(t, odd, odd, 26*hr, Message{Text: "Your parcel is on hold. Pay the fee here: https://example.com/parcel"})
+		t.Chat(odd).ReadTS = t.Chat(odd).TS
 		texts := []string{"", "", "Sent you the slides, page 4 needs your numbers", "Thank you!! 🙏", "The keys are under the plant pot", "See you at the station", "Running ten minutes late, sorry", "Did the parcel arrive?", "That's hilarious", "Happy birthday! 🎂 Hope it's a good one", "Can you send me the address again?", "Let's catch up next week"}
 		for i := 2; i < len(people); i++ {
 			add(t, p(i), demoMe, time.Duration(i)*day+hr, Message{Text: "Hey, how's it going?"})

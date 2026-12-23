@@ -1,3 +1,4 @@
+import CoreLocation
 import AVFoundation
 import SwiftUI
 import VideoToolbox
@@ -17,8 +18,11 @@ struct Flow {
         return l?.first { $0.id == id }
     }
 
+    /// A busy Mac needs longer. This stretches the limits, not what must happen.
+    static let patience = Double(ProcessInfo.processInfo.environment["RELAY_PATIENCE"] ?? "") ?? 1
+
     func until(_ seconds: Double = 8, _ f: () async -> Bool) async -> Bool {
-        let end = Date().addingTimeInterval(seconds)
+        let end = Date().addingTimeInterval(seconds * Self.patience)
         while Date() < end { if await f() { return true }; await Preview.wait(0.1) }
         return false
     }
@@ -334,6 +338,104 @@ struct Flow {
 
 extension Flow {
     /// Calls against the demo bridge, which answers and plays back what it hears.
+    /// Starts a group video call with pictures in it, and leaves it on screen.
+    func party() async {
+        let c = Calls.shared, film = Film(c.media.pipe)
+        c.start("120363000000000012@g.us", video: true)
+        _ = await until { c.call?.answered == true && c.media.pipe.sent >= 0 }
+        await Preview.wait(0.6)
+        for i in 0..<40 { film.feed(Self.picture(i), at: CMTime(value: CMTimeValue(i), timescale: 24)); await Preview.wait(0.04) }
+        c.raiseHand(true)
+        c.cheer("🎉")
+        await Preview.wait(0.5)
+    }
+
+    func more() async {
+        let c = Calls.shared
+        await party()
+        let people = c.call?.people ?? []
+        check("group video call", c.call?.isGroup == true && c.call?.video == true && people.count == 3 && people.allSatisfy(\.on))
+        check("a picture for each camera", c.media.watching.count == 2, "\(c.media.watching)")
+        check("hands go up", await until { c.call?.hand == true && c.call?.people?.contains { $0.hand == true } == true })
+        check("reactions come from others too", await until { c.cheers.contains { $0.who != app.me } })
+        c.add(["15550100005@s.whatsapp.net"])
+        check("add someone", await until { c.call?.people?.count == 4 })
+        check("a camera that goes off leaves the grid", await until(8) { c.media.watching.isEmpty })
+        c.setCamera(true)
+        check("own camera in a group", await until { c.call?.camera == true })
+        c.hangUp()
+        check("hung up", await until { c.call == nil })
+        await Preview.wait(2)
+
+        c.start(jid, video: false)
+        _ = await until { c.call?.answered == true }
+        c.add(["15550100005@s.whatsapp.net"])
+        check("an ordinary call grows", await until { c.call?.isGroup == true && c.call?.people?.count == 2 })
+        c.hangUp()
+        await Preview.wait(2)
+
+        let l: [String: String]? = try? await app.api?.post("call/link", ["on": true])
+        check("call link", l?["link"]?.isCallLink == true)
+        c.join(l?["link"] ?? "")
+        check("joining by link", await until { c.call?.answered == true && c.call?.chat == "" && c.call?.title == "Call link" })
+        c.hangUp()
+        await Preview.wait(2)
+        let log: [Message]? = try? await app.api?.get("calls")
+        check("recent calls", (log?.count ?? 0) >= 2 && log?.first?.chat == jid, "\(log?.count ?? 0)")
+
+        // Usernames and channels.
+        let f: FoundUser? = try? await app.api?.get("username/find", ["q": "@night.owl", "key": ""])
+        check("find by username", f?.jid?.isEmpty == false)
+        let k: FoundUser? = try? await app.api?.get("username/find", ["q": "locked.one", "key": ""])
+        check("asks for a key", k?.key == true)
+        let u: Username? = try? await app.api?.post("username", ["text": "sam.rivers"])
+        let now: Username? = try? await app.api?.get("username")
+        check("own username", u?.name == "sam.rivers" && now == u)
+        let ch: [ChannelInfo]? = try? await app.api?.get("channels", ["q": "sky"])
+        check("search channels", ch?.count == 1)
+
+        // GIFs: off until there's a key.
+        let g: Gifs? = try? await app.api?.get("gifs", ["q": "hi"])
+        try? await app.api?.act("gifs/key", ["text": "0123456789abcdef"])
+        let h: Gifs? = try? await app.api?.get("gifs", ["q": "hi"])
+        check("GIF search", g?.ready == false && h?.ready == true && h?.list?.isEmpty == false)
+
+        // Broadcasts go out one by one, to private chats.
+        let to = ["15550100001@s.whatsapp.net", "15550100002@s.whatsapp.net"]
+        let b = Broadcast(name: "Test", people: to)
+        Style.shared.prefs.broadcasts = [b]
+        app.broadcast("Street party on Sunday", to: b)
+        check("broadcast", await until(12) { for j in to { let l: [Message]? = try? await app.api?.get("messages", ["chat": j]); if l?.contains(where: { $0.body == "Street party on Sunday" && $0.mine }) != true { return false } }; return true })
+        check("and remembers it", Style.shared.prefs.broadcasts.first?.sent.first?.count == 2)
+
+        // Arrivals.
+        let a = Arrivals.shared, home = Arrival(chat: jid, name: "the pier", lat: 51.5, lng: -0.12, text: "Made it to the pier", every: 10, until: Date().addingTimeInterval(3600))
+        a.add(home)
+        func at(_ lat: Double) -> CLLocation { CLLocation(coordinate: .init(latitude: lat, longitude: -0.12), altitude: 0, horizontalAccuracy: 20, verticalAccuracy: 0, timestamp: Date()) }
+        func said(_ f: @escaping (Message) -> Bool) async -> Int { let l: [Message]? = try? await app.api?.get("messages", ["chat": jid]); return l?.filter(f).count ?? 0 }
+        a.moved(to: at(51.6)); a.moved(to: at(51.59))
+        check("one position on the way, not two", await until { await said { $0.location?.name == "On the way to the pier" } == 1 })
+        a.moved(to: at(51.5005)); a.moved(to: at(51.5)); a.arrived(home.id)
+        check("says when you arrive", await until { await said { $0.body == "Made it to the pier" } >= 1 })
+        await Preview.wait(0.6)
+        check("only once", await said { $0.body == "Made it to the pier" } == 1 && Style.shared.prefs.arrivals.isEmpty)
+        var old = home; old.id = "old"; old.until = Date().addingTimeInterval(-5)
+        a.add(old); a.moved(to: at(51.5)); await Preview.wait(0.5)
+        check("never after it ran out", await said { $0.body == "Made it to the pier" } == 1 && Style.shared.prefs.arrivals.isEmpty)
+
+        // Strangers.
+        let who = app.chats.values.first { c in !c.isGroup && app.contacts[c.jid]?.name == nil && c.jid != app.me && !c.isChannel }
+        if let who {
+            let m = ChatModel(who.jid, app)
+            _ = await until { m.loaded }
+            let fresh = !m.messages.contains { $0.mine } && !m.messages.isEmpty
+            check("stranger warning", StrangerCard.unknown(m, app) == fresh, who.jid)
+        }
+        let known = ChatModel(jid, app)
+        _ = await until { known.loaded }
+        check("not for people you know", !StrangerCard.unknown(known, app))
+    }
+
     func calls() async {
         let c = Calls.shared
         // Sound: from a 48 kHz stereo microphone to the wire and back to the speaker.

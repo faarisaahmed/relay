@@ -19,9 +19,19 @@ struct LiveCall: Codable, Equatable {
     var peerMuted = false
     var peerVideo = false
     var quiet = false
+    var title: String?
+    var link: String?
+    var people: [Talker]?
+    var hand: Bool?
+    var waiting: Bool?
+    var asking: [String]?
 
+    var isGroup: Bool { group ?? false }
     var answered: Bool { (since ?? 0) > 0 }
 }
+
+/// Someone else in a group call.
+struct Talker: Codable, Equatable, Identifiable { var jid: String; var on: Bool; var hand: Bool?; var stream: Int?; var id: String { jid } }
 
 /// Makes calls behave like any other on the iPhone: they ring on the lock
 /// screen, show in Control Center and pause music.
@@ -33,6 +43,8 @@ final class Calls: NSObject, ObservableObject {
     @Published private(set) var ending: String? // why it ended, shown briefly
     @Published var open = false                 // the call screen, or the small bar
     @Published var speaker = false { didSet { if speaker != oldValue { route() } } }
+    @Published private(set) var cheers: [Cheer] = [] // reactions floating up
+    struct Cheer: Identifiable { let id = UUID(); var who: String; var emoji: String; var x = Double.random(in: 0.15...0.85) }
     let media = CallMedia()
 
     private var uuid: UUID?
@@ -40,7 +52,8 @@ final class Calls: NSObject, ObservableObject {
     private var token: String?
     private var last: Task<Void, Never>?
     private var filming = false
-    private var wanted: (chat: String, video: Bool)?
+    private var wanted: Wanted?
+    struct Wanted { var chat = ""; var video: Bool; var people: [String] = []; var link: String? }
     #if PREVIEW
     private let system = false // the Mac's own call screen would get in the way
     #else
@@ -135,7 +148,7 @@ final class Calls: NSObject, ObservableObject {
     private func described(_ c: LiveCall, _ name: String?) -> CXCallUpdate {
         let u = CXCallUpdate()
         u.remoteHandle = CXHandle(type: .generic, value: c.chat)
-        let known = app.name(c.chat)
+        let known = c.chat.isEmpty ? c.title ?? "Group call" : app.name(c.chat)
         u.localizedCallerName = known == "WhatsApp user" ? name ?? known : known
         u.hasVideo = c.video
         (u.supportsHolding, u.supportsGrouping, u.supportsUngrouping, u.supportsDTMF) = (false, false, false, false)
@@ -158,7 +171,7 @@ final class Calls: NSObject, ObservableObject {
             provider.reportCall(with: uuid, endedAt: nil, reason: r)
         }
         if !system { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-        (uuid, wanted) = (nil, nil)
+        (uuid, wanted, cheers) = (nil, nil, [])
         ending = ["declined": c.incoming ? "Call declined" : "They declined", "unanswered": "No answer", "failed": "The call didn't go through", "lost": "The connection was lost", "elsewhere": "Answered on another device"][why] ?? "Call ended"
         call = nil
         if !(open && (c.answered || !c.incoming)) { open = false }
@@ -171,27 +184,49 @@ final class Calls: NSObject, ObservableObject {
 
     // MARK: what you do
 
-    func start(_ chat: String, video: Bool) {
+    func start(_ chat: String, video: Bool) { start(Wanted(chat: chat, video: video)) }
+    func start(people: [String], video: Bool) { if people.count == 1 { start(people[0], video: video) } else if !people.isEmpty { start(Wanted(video: video, people: people)) } }
+    func join(_ link: String) { start(Wanted(video: link.contains("/video/"), link: link)) }
+
+    /// Emoji everyone in the call sees for a moment.
+    func cheer(_ emoji: String) { show(emoji, from: app.me); group("react", ["emoji": .s(emoji)]) }
+    func raiseHand(_ on: Bool) { call?.hand = on; group("hand", ["on": .b(on)]) }
+    func add(_ people: [String]) { for p in people { group("add", ["text": .s(p)]) } }
+    func admit(_ who: String, _ yes: Bool) { group(yes ? "admit" : "deny", ["text": .s(who)]) }
+
+    private func group(_ action: String, _ more: [String: JSON]) {
+        guard let c = call, !c.id.isEmpty else { return }
+        app.run { try await $0.act("call", more.merging(["action": .s(action), "id": .s(c.id)]) { a, _ in a }) }
+    }
+
+    func show(_ emoji: String, from who: String) {
+        let c = Cheer(who: who, emoji: emoji)
+        cheers = cheers.suffix(11) + [c]
+        Task { try? await Task.sleep(nanoseconds: 3_000_000_000); cheers.removeAll { $0.id == c.id } }
+    }
+
+    private func start(_ w: Wanted) {
         guard call == nil, wanted == nil else { open = true; return }
-        wanted = (chat, video)
+        let (chat, video) = (w.chat, w.video)
+        wanted = w
         Task {
             guard await allowed(video) else { wanted = nil; return }
             Player.shared.stop()
-            (call, open, ending, speaker) = (LiveCall(id: "", chat: chat, video: video, camera: video), true, nil, video)
+            (call, open, ending, speaker) = (LiveCall(id: "", chat: chat, group: chat.isEmpty || chat.isGroup, video: video, camera: video, title: w.link != nil ? "Call link" : "Group call", people: w.people.map { Talker(jid: $0, on: false) }), true, nil, video)
             let id = UUID()
             uuid = id
-            guard system else { place(chat, video) {}; return }
-            let a = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: chat))
+            guard system else { place(w) {}; return }
+            let a = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: chat.isEmpty ? "group" : chat))
             a.isVideo = video
             do { try await controller.request(CXTransaction(action: a)) } catch { app.toast = "The iPhone didn't allow the call."; finish("failed") }
         }
     }
 
-    private func place(_ chat: String, _ video: Bool, failed: @escaping () -> Void) {
+    private func place(_ w: Wanted, failed: @escaping () -> Void) {
         guard let api = app.api else { failed(); return }
         Task {
             do {
-                let c: LiveCall = try await api.post("call", ["action": JSON.s("start"), "chat": .s(chat), "on": .b(video)])
+                let c: LiveCall = try await api.post("call", ["action": JSON.s("start"), "chat": .s(w.chat), "on": .b(w.video), "text": .s(w.link ?? ""), "options": .a(w.people)])
                 if wanted == nil { try? await api.act("call", ["action": "hangup", "id": .s(c.id)]); return } // hung up meanwhile
                 if c.phase == "ended" { finish("failed") } else if call?.id == "" { update(c) }
                 wanted = nil
@@ -307,7 +342,7 @@ extension Calls: CXProviderDelegate {
             if let c = self.call { p.reportCall(with: a.callUUID, updated: self.described(c, nil)) }
             p.reportOutgoingCall(with: a.callUUID, startedConnectingAt: nil)
             a.fulfill()
-            self.place(w.chat, w.video) {}
+            self.place(w) {}
         }
     }
 
@@ -371,7 +406,7 @@ struct CallBar: View {
     var body: some View {
         if let c = calls.call, !calls.open, c.answered || !c.incoming {
             Button { withAnimation(.easeOut(duration: 0.2)) { calls.open = true } } label: {
-                HStack(spacing: 7) { Image(systemName: c.video ? "video.fill" : "phone.fill"); Text(app.name(c.chat)).lineLimit(1); CallTime(c: c) }
+                HStack(spacing: 7) { Image(systemName: c.video ? "video.fill" : "phone.fill"); Text(c.chat.isEmpty ? c.title ?? "Group call" : app.name(c.chat)).lineLimit(1); CallTime(c: c) }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onAccent).padding(.vertical, 9).frame(maxWidth: .infinity).background(Theme.accent)
             }.buttonStyle(.plain).accessibilityHint("Returns to the call")
         }
@@ -382,6 +417,7 @@ struct CallTime: View {
     let c: LiveCall
     var body: some View {
         switch c.phase {
+        case _ where c.waiting ?? false: Text("Waiting for someone to let you in…")
         case "calling": Text("Calling…")
         case "ringing": Text(c.incoming ? (c.video ? "WhatsApp video call" : "WhatsApp voice call") : "Ringing…")
         case "connecting": Text("Connecting…")
@@ -399,34 +435,51 @@ struct CallScreen: View {
     @EnvironmentObject var app: AppModel
     @State private var last: LiveCall?
     @State private var bare = false // controls hidden during video
+    @State private var adding = false
+    @State private var picked: [String] = []
+    @State private var reacting = false
 
     private var video: Bool { calls.call?.peerVideo ?? false && media.showing }
+    private func party(_ c: LiveCall) -> Bool { calls.call != nil && c.isGroup && c.answered && !(c.people ?? []).isEmpty }
 
     var body: some View {
         if let c = calls.call ?? last {
             ZStack {
                 LinearGradient(colors: [Color(hex: 0x1F3A36), Color(hex: 0x0C1413)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-                if calls.call != nil && c.peerVideo { PictureView(layer: media.screen).ignoresSafeArea().opacity(media.showing ? 1 : 0).onTapGesture { withAnimation { bare.toggle() } } }
+                if party(c) { PartyGrid(c: c, media: media).padding(.top, 104).padding(.bottom, 132).onTapGesture { withAnimation { bare.toggle() } } }
+                if calls.call != nil && c.peerVideo && !c.isGroup { PictureView(layer: media.screen).ignoresSafeArea().opacity(media.showing ? 1 : 0).onTapGesture { withAnimation { bare.toggle() } } }
                 VStack(spacing: 0) {
                     HStack {
                         Button { withAnimation(.easeOut(duration: 0.2)) { calls.open = false } } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44) }.accessibilityLabel("Back to chats").opacity(c.answered || !c.incoming ? 1 : 0)
                         Spacer()
+                        if calls.call != nil && c.answered { Button { picked = []; adding = true } label: { Image(systemName: "person.badge.plus").font(.title3.weight(.semibold)).frame(width: 44, height: 44) }.accessibilityLabel("Add people") }
                     }.padding(.horizontal, 10)
                     VStack(spacing: 8) {
-                        if !video { Avatar(jid: c.chat, size: 128).padding(.top, 46).padding(.bottom, 12) }
-                        Text(app.name(c.chat)).font(video ? .headline : .largeTitle.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
-                        Group { if let e = calls.ending, calls.call == nil { Text(e) } else { CallTime(c: c) } }.font(video ? .subheadline : .title3).opacity(0.8)
+                        if !video && !party(c) { Avatar(jid: c.chat, size: 128).padding(.top, 46).padding(.bottom, 12) }
+                        Text(c.chat.isEmpty ? c.title ?? "Group call" : app.name(c.chat)).font(video || party(c) ? .headline : .largeTitle.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
+                        Group { if let e = calls.ending, calls.call == nil { Text(e) } else { CallTime(c: c) } }.font(video || party(c) ? .subheadline : .title3).opacity(0.8)
                         if let n = note(c) { Text(n).font(.footnote.weight(.medium)).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 9).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 13)).padding(.top, 10) }
-                    }.padding(.horizontal, 30).shadow(color: .black.opacity(video ? 0.5 : 0), radius: 5)
+                    }.padding(.horizontal, 30).padding(.top, party(c) ? -40 : 0).shadow(color: .black.opacity(video ? 0.5 : 0), radius: 5)
+                    ForEach(calls.call?.asking ?? [], id: \.self) { j in
+                        HStack(spacing: 14) { Text("\(app.name(j)) wants to join").font(.subheadline).lineLimit(1); Spacer(); Button("No") { calls.admit(j, false) }; Button("Let in") { calls.admit(j, true) }.fontWeight(.semibold) }.padding(.horizontal, 16).padding(.vertical, 11).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 16).padding(.top, 8)
+                    }
                     Spacer()
                     if c.camera && media.filming { HStack { Spacer(); PictureView(layer: media.preview).frame(width: 104, height: 139).background(.black).clipShape(RoundedRectangle(cornerRadius: 14)).shadow(radius: 6).onTapGesture { media.flip() }.accessibilityLabel("Your camera. Tap to switch cameras.") }.padding(.trailing, 18).padding(.bottom, 18) }
                     if calls.call != nil { if c.incoming && !c.answered { answering(c) } else { controls(c) } }
                 }.padding(.bottom, 26).opacity(bare && video ? 0 : 1)
             }
+            .overlay { Cheers(list: calls.cheers) }
             .foregroundStyle(.white).environment(\.colorScheme, .dark)
+            .sheet(isPresented: $adding) {
+                NavigationStack {
+                    PeoplePicker(picked: $picked, limit: 31 - (c.people?.count ?? 1), hide: Set((c.people ?? []).map(\.jid) + [c.chat, app.me])).navigationTitle("Add to the call").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { adding = false } }; ToolbarItem(placement: .confirmationAction) { Button("Add") { calls.add(picked); adding = false }.disabled(picked.isEmpty) } }
+                }.environmentObject(app)
+            }
+            .confirmationDialog("React", isPresented: $reacting) { ForEach(Style.shared.prefs.quick.prefix(6), id: \.self) { e in Button(e) { calls.cheer(e) } } }
             .onAppear { last = c; UIApplication.shared.isIdleTimerDisabled = c.video; UIDevice.current.isProximityMonitoringEnabled = !c.video }
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isProximityMonitoringEnabled = false }
-            .onChange(of: calls.call) { if let n = $0 { last = n; UIDevice.current.isProximityMonitoringEnabled = !n.camera && !n.peerVideo } else { bare = false } }
+            .onChange(of: calls.call) { if let n = $0 { last = n; UIDevice.current.isProximityMonitoringEnabled = !n.camera && !n.peerVideo && !(n.isGroup && n.video) } else { bare = false } }
         }
     }
 
@@ -438,11 +491,15 @@ struct CallScreen: View {
     }
 
     private func controls(_ c: LiveCall) -> some View {
-        HStack(spacing: 22) {
-            round("Speaker", calls.speaker ? "speaker.wave.3.fill" : "speaker.wave.2.fill", on: calls.speaker) { calls.speaker.toggle() }
-            if !(c.group ?? false) { round("Video", c.camera ? "video.fill" : "video.slash.fill", on: c.camera) { calls.setCamera(!c.camera) }.disabled(!c.answered).opacity(c.answered ? 1 : 0.4) }
-            round("Mute", c.muted ? "mic.slash.fill" : "mic.fill", on: c.muted) { calls.setMuted(!c.muted) }.disabled(c.id.isEmpty)
-            round("End", "phone.down.fill", color: .red) { calls.hangUp() }
+        HStack(spacing: c.isGroup ? 8 : 22) {
+            round("Speaker", calls.speaker ? "speaker.wave.3.fill" : "speaker.wave.2.fill", on: calls.speaker, size: c.isGroup ? 54 : 62) { calls.speaker.toggle() }
+            if !c.isGroup || c.video { round("Video", c.camera ? "video.fill" : "video.slash.fill", on: c.camera, size: c.isGroup ? 54 : 62) { calls.setCamera(!c.camera) }.disabled(!c.answered).opacity(c.answered ? 1 : 0.4) }
+            if c.isGroup && c.answered {
+                round("Hand", "hand.raised.fill", on: c.hand ?? false, size: 54) { calls.raiseHand(!(c.hand ?? false)) }
+                round("React", "face.smiling", size: 54) { reacting = true }
+            }
+            round("Mute", c.muted ? "mic.slash.fill" : "mic.fill", on: c.muted, size: c.isGroup ? 54 : 62) { calls.setMuted(!c.muted) }.disabled(c.id.isEmpty)
+            round("End", "phone.down.fill", color: .red, size: c.isGroup ? 54 : 62) { calls.hangUp() }
         }
     }
 
@@ -471,7 +528,7 @@ struct CallMenu: View {
         let group = jid.hasSuffix("@g.us")
         Menu {
             Button { Calls.shared.start(jid, video: false) } label: { Label(group ? "Call everyone in this group" : "Voice call", systemImage: "phone") }
-            if !group { Button { Calls.shared.start(jid, video: true) } label: { Label("Video call", systemImage: "video") } }
+            Button { Calls.shared.start(jid, video: true) } label: { Label(group ? "Video call everyone" : "Video call", systemImage: "video") }
         } label: { Image(systemName: "phone") }.accessibilityLabel("Call")
     }
 }

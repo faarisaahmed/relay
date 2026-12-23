@@ -72,6 +72,7 @@ struct InfoView: View {
                     Button { bigPhoto = photo != nil } label: { Group { if let p = photo { Image(uiImage: p).resizable().scaledToFill().frame(width: 116, height: 116).clipShape(Circle()) } else { Avatar(jid: jid, size: 116) } } }.buttonStyle(.plain).accessibilityLabel("Profile photo")
                     if canEdit { PhotosPicker(selection: $newPhoto, matching: .images) { Text("Change photo").font(.footnote) }.buttonStyle(.borderless) }
                     HStack { Text(app.title(jid)).font(.title2.weight(.semibold)).multilineTextAlignment(.center); if canEdit { Button { draft = group?.name ?? ""; editing = "name" } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Rename group") } else if !isGroup && jid != app.me { Button { draft = Style.shared.prefs.nicknames[jid] ?? app.name(jid); nick = true } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Change name on this phone") } }
+                    if jid.hasSuffix("@lid"), let u = app.contacts[jid]?.push, u.hasPrefix("@") { Text(u).foregroundStyle(Theme.faint).textSelection(.enabled) }
                     if let p = app.contacts[jid]?.phone { Text(AppModel.phone(String(p.dropFirst()))).foregroundStyle(Theme.faint).textSelection(.enabled) } else if isGroup { Text("\(community ? "Community" : "Group") · \(group?.members?.count ?? 0) members").foregroundStyle(Theme.faint) }
                 }.frame(maxWidth: .infinity)
             }.listRowBackground(Color.clear)
@@ -93,7 +94,7 @@ struct InfoView: View {
             if jid != app.me && chat?.readOnly != true && !community && chat?.isNews != true {
                 Section {
                     Button { Calls.shared.start(jid, video: false) } label: { row(isGroup ? "Call everyone in this group" : "Voice call", "phone") }
-                    if !isGroup { Button { Calls.shared.start(jid, video: true) } label: { row("Video call", "video") } }
+                    Button { Calls.shared.start(jid, video: true) } label: { row(isGroup ? "Video call everyone" : "Video call", "video") }
                 }
             }
     }

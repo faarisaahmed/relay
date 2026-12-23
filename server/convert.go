@@ -135,6 +135,10 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 		x := m.GetStickerMessage()
 		out.Kind = "sticker"
 		out.Media = &Media{Mime: x.GetMimetype(), Size: int64(x.GetFileLength()), W: int(x.GetWidth()), H: int(x.GetHeight()), Animated: x.GetIsAnimated()}
+	case m.GetRichResponseMessage() != nil:
+		if out.Kind, out.Text = "text", botText(m.GetRichResponseMessage()); out.Text == "" {
+			return false
+		}
 	case m.GetLocationMessage() != nil:
 		x := m.GetLocationMessage()
 		out.Kind, out.Text = "location", x.GetComment()

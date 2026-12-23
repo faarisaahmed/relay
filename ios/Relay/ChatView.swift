@@ -54,7 +54,7 @@ struct ChatView: View {
                 if chat.loadingOlder { ProgressView().padding(8).background(.regularMaterial, in: Circle()).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 8) }
                 if away { downButton }
             }
-            if !thread && !chat.picking { LaterBar(jid: chat.jid) }
+            if !thread && !chat.picking { StrangerCard(chat: chat); LaterBar(jid: chat.jid) }
             if chat.picking { pickBar } else if record?.readOnly ?? false {
                 Text(record?.isChannel ?? false ? "Only this channel's admins can post." : record?.isNews ?? false ? "Only community admins can post here. You can reply to and react to announcements." : "Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
             } else { Composer(chat: chat, focus: $typing) }

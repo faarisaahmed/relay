@@ -48,7 +48,7 @@ struct Composer: View {
     @State private var toAll = false
     struct Timing: Identifiable { let id = UUID(); var go: (Date) -> Void }
 
-    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event, gifs, trip; var id: String { rawValue } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftKey: String { "draft|" + chat.jid }
@@ -77,6 +77,12 @@ struct Composer: View {
                 case .event: EventMaker { e in send(SendRequest(chat: chat.jid, event: e), kind: "event") { $0.event = e } }
                 case .place: PlacePicker { l in send(SendRequest(chat: chat.jid, location: l), kind: "location") { $0.location = l } }
                 case .contact: ContactPicker { c in send(SendRequest(chat: chat.jid, contact: c), kind: "contact") { $0.contacts = [c] } }.ignoresSafeArea()
+                case .gifs: GifPicker { u, g in
+                    var q = SendRequest(chat: chat.jid, kind: "gif", name: "gif.mp4", mime: "video/mp4")
+                    q.quote = chat.reply.map { Ref(chat: $0.chat, id: $0.id) }
+                    send(q, kind: "video", file: u) { $0.media = Media(mime: "video/mp4", w: g.w, h: g.h, gif: true) }
+                }
+                case .trip: ArrivalMaker(chat: chat.jid)
                 case .stickers: Stickers(chat: chat.jid) { s in
                     let q = SendRequest(chat: chat.jid, forward: Ref(chat: s.chat, id: s.id), plain: true)
                     app.files.copy(s, to: chat.jid, id: q.id)
@@ -96,12 +102,16 @@ struct Composer: View {
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 4) {
             if chat.jid.isThread { Color.clear.frame(width: 4, height: 1) } else { Menu {
+                Group {
                 Button { showPhotos = true } label: { Label("Photos and videos", systemImage: "photo.on.rectangle") }
                 Button { sheet = .camera } label: { Label("Camera", systemImage: "camera") }
                 Button { showFiles = true } label: { Label("Document", systemImage: "doc") }
                 Button { sheet = .place } label: { Label("Location", systemImage: "mappin.and.ellipse") }
                 Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
                 Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") }
+                }
+                Button { sheet = .gifs } label: { Label("GIF", systemImage: "sparkles.rectangle.stack") }
+                Button { sheet = .trip } label: { Label("Tell them when I arrive", systemImage: "location.circle") }
                 Button { sheet = .poll } label: { Label("Poll", systemImage: "chart.bar.xaxis") }
                 Button { sheet = .event } label: { Label("Event", systemImage: "calendar") }
                 if UIPasteboard.general.hasImages { Button { paste() } label: { Label("Paste image", systemImage: "doc.on.clipboard") } }

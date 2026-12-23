@@ -73,6 +73,8 @@
 	<string>Unlock your chats.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Relay connects to your Mac over Wi-Fi to load your chats.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Tell someone when you arrive, or keep them posted on the way, after you ask for it in a chat.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Share your location in a chat when you choose to.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -91,6 +93,7 @@
 		<string>audio</string>
 		<string>voip</string>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

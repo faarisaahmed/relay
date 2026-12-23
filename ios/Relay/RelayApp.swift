@@ -54,6 +54,7 @@ struct Root: View {
                 }
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0).badge(app.list.filter { $0.hasUnread && !$0.isMuted }.count)
                 if Style.shared.prefs.statusTab { NavigationStack(path: $app.updates) { UpdatesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Updates", systemImage: "circle.dashed") }.tag(1) }
+                if Style.shared.prefs.callsTab { NavigationStack(path: $app.recents) { CallsView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Calls", systemImage: "phone") }.tag(4) }
                 if Style.shared.prefs.communityTab { NavigationStack(path: $app.places) { CommunitiesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Communities", systemImage: "person.3") }.tag(3).badge(app.communities.flatMap { app.groups(in: $0.jid) }.filter { $0.isNews && $0.hasUnread && !$0.isMuted }.count) }
                 NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
                 }.toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
@@ -83,6 +84,8 @@ struct Page: View {
         case .community(let j): CommunityPage(jid: j)
         case .catchup: CatchUpView()
         case .locked: LockedChats()
+        case .calls: CallsView()
+        case .broadcasts: BroadcastsView()
         }
     }
 }
@@ -122,6 +125,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         c.delegate = self
         Calls.shared.listen()
         MacWatch.register()
+        Arrivals.shared.resume()
         let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])

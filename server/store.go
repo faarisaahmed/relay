@@ -58,6 +58,7 @@ CREATE INDEX IF NOT EXISTS removed_seq ON removed(seq);
 CREATE TABLE IF NOT EXISTS receipts(chat TEXT NOT NULL, id TEXT NOT NULL, user TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat, id, user)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pins(chat TEXT NOT NULL, id TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(chat, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS messages_plans ON messages(kind, ts) WHERE kind IN ('event','poll');
+CREATE INDEX IF NOT EXISTS messages_calls ON messages(ts) WHERE id >= 'call-' AND id < 'call.';
 CREATE TABLE IF NOT EXISTS later(id TEXT PRIMARY KEY, at INTEGER NOT NULL, doc TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '') WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS devices(token TEXT PRIMARY KEY, sandbox INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ringers(token TEXT PRIMARY KEY, sandbox INTEGER NOT NULL) WITHOUT ROWID;
@@ -750,6 +751,11 @@ func (s *Store) Get(chat, id string) (*Row, error) {
 
 func (s *Store) Starred() ([]*Message, error) {
 	return queryMessages(s.db, `SELECT doc FROM messages WHERE starred=1 ORDER BY ts DESC LIMIT 500`)
+}
+
+// Calls lists the calls of every chat, newest first.
+func (s *Store) Calls() ([]*Message, error) {
+	return queryMessages(s.db, `SELECT doc FROM messages WHERE id >= 'call-' AND id < 'call.' ORDER BY ts DESC LIMIT 200`)
 }
 
 // Gallery lists a chat's media, documents or links.

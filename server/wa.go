@@ -128,6 +128,9 @@ func (a *App) canon(raw string) string {
 
 func (a *App) canonJID(jid types.JID) string {
 	jid = jid.ToNonAD()
+	if pn, ok := types.BotJIDMap[jid]; ok {
+		return pn.String() // Meta AI has two addresses as well
+	}
 	switch jid.Server {
 	case types.LegacyUserServer, types.HostedServer:
 		jid.Server = types.DefaultUserServer
@@ -575,6 +578,20 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 	if e.Info.PushName != "" && !e.Info.IsFromMe {
 		t.SetContact(sender, "", e.Info.PushName)
 	}
+	id := e.Info.ID
+	if b := e.Info.MsgBotInfo; b.EditTargetID != "" { // Meta AI writes its answer bit by bit
+		id = b.EditTargetID
+		if inner := m.GetProtocolMessage().GetEditedMessage(); inner != nil {
+			m = unwrap(inner)
+		}
+		if t.Get(chat, id) != nil {
+			a.edit(t, chat, sender, id, m)
+			r := t.Get(chat, id)
+			r.Msg.Edited = false
+			t.Save(r)
+			return nil
+		}
+	}
 	if m.GetSecretEncryptedMessage() != nil {
 		target := m.GetSecretEncryptedMessage().GetTargetMessageKey().GetID()
 		if dec, err := cli.DecryptSecretEncryptedMessage(a.ctx, e); err == nil {
@@ -647,7 +664,7 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 		setTag(t, chat, sender, l.GetLabel())
 	}
 
-	out := &Message{ID: e.Info.ID, Chat: chat, Sender: sender, FromMe: e.Info.IsFromMe, TS: e.Info.Timestamp.UnixMilli(), Status: StatusSent, ViewOnce: e.IsViewOnce}
+	out := &Message{ID: id, Chat: chat, Sender: sender, FromMe: e.Info.IsFromMe, TS: e.Info.Timestamp.UnixMilli(), Status: StatusSent, ViewOnce: e.IsViewOnce}
 	if web != nil && web.GetMessageStubType() != waWeb.WebMessageInfo_UNKNOWN {
 		if web.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE {
 			out.Kind, out.Revoked = "text", true

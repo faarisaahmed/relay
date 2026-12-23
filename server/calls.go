@@ -8,6 +8,8 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +44,22 @@ type PhoneCall struct {
 	PeerMuted bool   `json:"peerMuted"`
 	PeerVideo bool   `json:"peerVideo"`
 	Quiet     bool   `json:"quiet"` // no sound has arrived from them
+
+	// Calls with several people.
+	Title   string   `json:"title,omitempty"` // for calls that belong to no chat
+	Link    string   `json:"link,omitempty"`
+	People  []Talker `json:"people,omitempty"`
+	Hand    bool     `json:"hand,omitempty"`    // yours is up
+	Waiting bool     `json:"waiting,omitempty"` // someone has to let you in
+	Asking  []string `json:"asking,omitempty"`  // waiting for you to let them in
+}
+
+// Talker is someone else in a group call.
+type Talker struct {
+	JID    string `json:"jid"`
+	On     bool   `json:"on"` // in the call, rather than still being rung
+	Hand   bool   `json:"hand,omitempty"`
+	Stream int    `json:"stream,omitempty"` // which pictures are theirs
 }
 
 // line is one WhatsApp call, real or made up.
@@ -55,16 +73,30 @@ type line interface {
 	Camera(on bool) error
 }
 
+// party is a line that several people can be on.
+type party interface {
+	SendReaction(emoji string) error
+	SetHandRaised(bool) error
+	AddParticipant(ctx context.Context, who string) error
+	AdmitParticipant(ctx context.Context, who string) error
+	DenyParticipant(ctx context.Context, who string) error
+}
+
 // waLine is a real call.
 type waLine struct {
 	*meowcaller.Call
+	group bool
 	video atomic.Bool // video was agreed on, so the camera only needs switching
 }
 
 func (l *waLine) Camera(on bool) error {
 	switch {
+	case !on && l.group:
+		return l.SetVideoEnabled(false)
 	case !on:
 		return l.StopVideo()
+	case l.group:
+		return l.StartVideo()
 	case l.video.Load():
 		return l.SetVideoEnabled(true)
 	default:
@@ -84,11 +116,12 @@ type Phone struct {
 	mic  *mic
 
 	accepted bool
-	heard    int         // frames of sound from them since it was answered
-	out      chan []byte // to the iPhone, while it's attached
-	kick     func()      // detaches it
-	gop      [][]byte    // their video since the last full picture
-	skip     bool        // their video is waiting for the next full picture
+	heard    int              // frames of sound from them since it was answered
+	out      chan []byte      // to the iPhone, while it's attached
+	kick     func()           // detaches it
+	gop      map[int][][]byte // each person's video since the last full picture
+	skip     map[int]bool     // whose video is waiting for the next full picture
+	streams  map[string]int
 	expected map[string]expected
 	starting bool
 }
@@ -152,7 +185,7 @@ func (p *Phone) incoming(c *meowcaller.Call) {
 	if !ok {
 		return
 	}
-	l := &waLine{Call: c}
+	l := &waLine{Call: c, group: strings.HasSuffix(e.msg.Chat, "@"+types.GroupServer)}
 	l.video.Store(e.video)
 	if p.begin(PhoneCall{ID: c.ID(), Chat: e.msg.Chat, Incoming: true, Video: e.video, PeerVideo: e.video, Phase: "ringing"}, l) {
 		p.wire(l)
@@ -161,14 +194,14 @@ func (p *Phone) incoming(c *meowcaller.Call) {
 
 // begin makes a call the current one and rings the iPhone if it's incoming.
 func (p *Phone) begin(c PhoneCall, l line) bool {
-	c.T, c.Group = "call", strings.HasSuffix(c.Chat, "@"+types.GroupServer)
+	c.T, c.Group = "call", c.Group || strings.HasSuffix(c.Chat, "@"+types.GroupServer)
 	p.mu.Lock()
 	if p.cur != nil {
 		p.mu.Unlock()
 		return false
 	}
 	p.cur, p.line, p.mic = &c, l, &mic{}
-	p.accepted, p.heard, p.gop, p.skip = false, 0, nil, false
+	p.accepted, p.heard, p.gop, p.skip, p.streams = false, 0, map[int][][]byte{}, map[int]bool{}, map[string]int{}
 	p.mu.Unlock()
 	p.app.hub.Send(c)
 	if c.Incoming && p.app.push != nil && p.app.hub.Count() == 0 {
@@ -212,8 +245,16 @@ func (p *Phone) wire(l *waLine) {
 	})
 	c.OnVideoKeyframeRequest(func() { p.tell([]byte{frameWantKey}) })
 	c.Receive(meowcaller.SinkFunc(func(f []float32) { p.hear(id); p.play(f) }))
-	if !p.isGroup() { // one picture at a time is all the app can show
+	if p.isGroup() {
+		p.wireGroup(l)
+	} else {
 		c.ReceiveVideo(&screen{p: p})
+		c.OnGroupState(func(s meowcaller.GroupCallState) { // someone was added to an ordinary call
+			if len(s.Participants) > 2 {
+				p.change(id, func(c *PhoneCall) { c.Group = true })
+				p.wireGroup(l)
+			}
+		})
 	}
 	c.Play(m)
 	if c.State() == meowcaller.CallPhaseEnded { // before the listeners were in place
@@ -239,8 +280,8 @@ func (p *Phone) change(id string, f func(*PhoneCall)) {
 	if p.cur == nil || p.cur.ID != id {
 		return
 	}
-	was := *p.cur
-	if f(p.cur); *p.cur != was {
+	was := *p.cur // lists inside are replaced, never changed in place
+	if f(p.cur); !reflect.DeepEqual(*p.cur, was) {
 		p.app.hub.Send(*p.cur)
 	}
 }
@@ -313,7 +354,9 @@ func (p *Phone) end(id, reason string) {
 	if kick != nil {
 		kick()
 	}
-	p.app.logCall(c, accepted)
+	if c.Chat != "" {
+		p.app.logCall(c, accepted)
+	}
 }
 
 // callReason reduces WhatsApp's many endings to the few worth telling apart.
@@ -380,7 +423,7 @@ func (a *App) logCall(c PhoneCall, accepted bool) {
 // Act does what the iPhone asks. Repeating a request does no harm.
 func (p *Phone) Act(ctx context.Context, t *target) (any, error) {
 	if t.Action == "start" {
-		return p.start(ctx, t.Chat, t.On)
+		return p.start(ctx, t)
 	}
 	if t.Action == "ring" && p.app.demo {
 		return p.demoRing(t.Chat, t.On), nil
@@ -414,14 +457,14 @@ func (p *Phone) Act(ctx context.Context, t *target) (any, error) {
 			p.change(t.ID, func(c *PhoneCall) { c.Muted = t.On })
 		}
 	case "camera":
-		if p.isGroup() {
-			return nil, errors.New("video isn't available in group calls")
+		if c := p.Current(); t.On && c.Group && !c.Video {
+			return nil, errors.New("this is a voice call. Start a video call to use the camera")
 		}
 		if err = l.Camera(t.On); err == nil {
 			p.change(t.ID, func(c *PhoneCall) { c.Camera = t.On })
 		}
 	default:
-		return nil, errors.New("unknown action")
+		err = p.actGroup(ctx, l, t)
 	}
 	if err != nil {
 		p.app.log("call %s: %v", t.Action, err)
@@ -430,11 +473,16 @@ func (p *Phone) Act(ctx context.Context, t *target) (any, error) {
 	return p.Current(), nil
 }
 
-func (p *Phone) start(ctx context.Context, chat string, video bool) (any, error) {
+// start calls a chat, several people at once (Options) or a call link (Text).
+func (p *Phone) start(ctx context.Context, t *target) (any, error) {
+	chat, video := t.Chat, t.On
+	if len(t.Options) > 31 {
+		return nil, errors.New("a call can have up to 32 people")
+	}
 	p.mu.Lock()
 	if c := p.cur; c != nil || p.starting {
 		defer p.mu.Unlock()
-		if c != nil && c.Chat == chat && !c.Incoming {
+		if c != nil && chat != "" && c.Chat == chat && !c.Incoming {
 			return *c, nil
 		}
 		return nil, errors.New("you're already on a call")
@@ -444,9 +492,16 @@ func (p *Phone) start(ctx context.Context, chat string, video bool) (any, error)
 	defer func() { p.mu.Lock(); p.starting = false; p.mu.Unlock() }()
 
 	c := PhoneCall{Chat: chat, Video: video, Camera: video, Phase: "calling"}
+	if chat == "" {
+		c.Group, c.Title = true, pick(t.Text != "", "Call link", "Group call")
+		c.Link = t.Text
+	}
 	if p.app.demo {
-		l := &demoLine{p: p, id: randomKey(8), video: video}
+		l := &demoLine{p: p, id: randomKey(8), video: video, group: c.Group || strings.HasSuffix(chat, "@"+types.GroupServer)}
 		c.ID = l.id
+		if l.group {
+			c.People = demoPeople(p.app, chat, t.Options, false)
+		}
 		p.begin(c, l)
 		go l.pickUp()
 		return p.Current(), nil
@@ -458,16 +513,22 @@ func (p *Phone) start(ctx context.Context, chat string, video bool) (any, error)
 	if cli == nil || !cli.IsLoggedIn() {
 		return nil, errors.New("the Mac isn't connected to WhatsApp right now")
 	}
-	jid, err := types.ParseJID(chat)
-	if err != nil || jid.ToNonAD().String() == p.app.me() {
-		return nil, errors.New("this chat can't be called")
+	var jid types.JID
+	var err error
+	if chat != "" {
+		if jid, err = types.ParseJID(chat); err != nil || jid.ToNonAD().String() == p.app.me() {
+			return nil, errors.New("this chat can't be called")
+		}
 	}
 	var wc *meowcaller.Call
-	switch jid.Server {
-	case types.GroupServer:
-		c.Video, c.Camera = false, false
-		wc, err = mc.GroupCallByID(ctx, chat)
-	case types.DefaultUserServer, types.HiddenUserServer:
+	switch {
+	case t.Text != "":
+		wc, err = mc.JoinCallLink(ctx, t.Text, meowcaller.CallLinkOptions{Video: video})
+	case len(t.Options) > 0:
+		wc, err = mc.GroupCallWithOptions(ctx, t.Options, meowcaller.GroupCallOptions{Video: video})
+	case jid.Server == types.GroupServer:
+		wc, err = mc.GroupCallByIDWithOptions(ctx, chat, meowcaller.GroupCallOptions{Video: video})
+	case jid.Server == types.DefaultUserServer, jid.Server == types.HiddenUserServer:
 		wc, err = mc.CallWithOptions(ctx, chat, meowcaller.CallOptions{Video: video})
 	default:
 		return nil, errors.New("this chat can't be called")
@@ -477,10 +538,14 @@ func (p *Phone) start(ctx context.Context, chat string, video bool) (any, error)
 		return nil, errors.New("the call didn't go through")
 	}
 	c.ID = wc.ID()
-	l := &waLine{Call: wc}
+	l := &waLine{Call: wc, group: c.Group || jid.Server == types.GroupServer}
 	l.video.Store(video)
+	c.Waiting = wc.State() == meowcaller.CallPhaseWaitingRoom
 	p.begin(c, l)
 	p.wire(l)
+	if t.Text != "" && !c.Waiting { // nobody has to pick up
+		p.answered(c.ID)
+	}
 	return p.Current(), nil
 }
 
@@ -491,6 +556,7 @@ const (
 	frameSound   = 0 // 16-bit 16 kHz mono
 	frameVideo   = 1 // then quarter turns clockwise, then an H.264 picture
 	frameWantKey = 2 // send a full picture next
+	frameOne     = 3 // group calls: whose picture, quarter turns, then the picture
 )
 
 // Serve carries a call's sound and picture to and from the iPhone.
@@ -517,9 +583,15 @@ func (p *Phone) Serve(w http.ResponseWriter, r *http.Request) {
 	if p.kick != nil {
 		p.kick() // the same phone, back on a new connection
 	}
-	out := make(chan []byte, 256)
-	for _, f := range p.gop {
-		out <- f
+	size := 256
+	for _, g := range p.gop {
+		size += len(g)
+	}
+	out := make(chan []byte, size)
+	for _, g := range p.gop {
+		for _, f := range g {
+			out <- f
+		}
 	}
 	p.out, p.kick = out, cancel
 	l, m := p.line, p.mic
@@ -604,27 +676,40 @@ type screen struct {
 func (s *screen) SetOrientation(n int) { s.turn.Store(int32(n & 3)) }
 func (s *screen) Close() error         { return nil }
 func (s *screen) WriteVideo(au []byte) error {
-	s.p.show(au, int(s.turn.Load()))
+	s.p.show(0, au, int(s.turn.Load()))
 	return nil
 }
 
 // show passes a picture on. Each one builds on those before it, so after a
 // gap nothing is shown until the next full one.
-func (p *Phone) show(au []byte, turn int) {
-	b := append([]byte{frameVideo, byte(turn)}, au...)
+func (p *Phone) show(who int, au []byte, turn int) {
+	head := []byte{frameVideo, byte(turn)}
+	if who > 0 {
+		head = []byte{frameOne, byte(who), byte(turn)}
+	}
+	b := append(head, au...)
 	p.mu.Lock()
+	if p.cur == nil {
+		p.mu.Unlock()
+		return
+	}
 	full := hasKeyframe(au)
 	if full {
-		p.gop, p.skip = nil, false
+		p.gop[who], p.skip[who] = nil, false
 	}
-	if len(p.gop) < 120 && (full || len(p.gop) > 0) {
-		p.gop = append(p.gop, b)
+	if n := len(p.gop[who]); n < 120 && (full || n > 0) {
+		p.gop[who] = append(p.gop[who], b)
 	}
-	wait := p.skip || p.out == nil
+	wait, id, joining := p.skip[who] || p.out == nil, p.cur.ID, p.cur.Phase == "connecting"
 	p.mu.Unlock()
+	if joining {
+		p.change(id, func(c *PhoneCall) { c.Phase = pick(c.Phase == "connecting", "active", c.Phase) })
+	}
 	if !wait && !p.tell(b) {
 		p.mu.Lock()
-		p.skip = true
+		if p.skip != nil {
+			p.skip[who] = true
+		}
 		p.mu.Unlock()
 	}
 }
@@ -691,6 +776,7 @@ type demoLine struct {
 	p     *Phone
 	id    string
 	video bool
+	group bool
 	done  atomic.Bool
 }
 
@@ -708,7 +794,13 @@ func (l *demoLine) pickUp() {
 	sleep(l.p.app.ctx, 1200*time.Millisecond)
 	if !l.done.Load() {
 		l.p.answered(l.id)
-		l.p.change(l.id, func(c *PhoneCall) { c.PeerVideo = l.video })
+		l.p.change(l.id, func(c *PhoneCall) {
+			c.PeerVideo = l.video && !l.group
+			c.People = slices.Clone(c.People)
+			for i := range c.People {
+				c.People[i].On = true
+			}
+		})
 		l.talk()
 	}
 }
@@ -735,7 +827,20 @@ func (l *demoLine) Reject() error       { l.done.Store(true); return nil }
 func (l *demoLine) Hangup() error       { l.done.Store(true); return nil }
 func (l *demoLine) SetMuted(bool) error { return nil }
 func (l *demoLine) Camera(on bool) error {
-	l.p.change(l.id, func(c *PhoneCall) { c.PeerVideo = on })
+	if !l.group {
+		l.p.change(l.id, func(c *PhoneCall) { c.PeerVideo = on })
+	}
 	return nil
 }
-func (l *demoLine) SendVideo(au []byte) error { l.p.show(au, 0); return nil }
+func (l *demoLine) SendVideo(au []byte) error {
+	if !l.group {
+		l.p.show(0, au, 0)
+		return nil
+	}
+	for i, t := range l.p.Current().People { // everyone but the last has a camera
+		if t.On && i < len(l.p.Current().People)-1 {
+			l.p.show(l.p.stream(l.id, t.JID), au, 0)
+		}
+	}
+	return nil
+}

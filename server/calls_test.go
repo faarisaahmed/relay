@@ -226,9 +226,9 @@ func TestCallMedia(t *testing.T) {
 	a.phone.begin(PhoneCall{ID: "X", Chat: ann, Incoming: true, Video: true, Phase: "ringing"}, l)
 	mic := a.phone.mic
 	key, delta := []byte{0, 0, 0, 1, 0x65, 9}, []byte{0, 0, 0, 1, 0x41, 7}
-	a.phone.show(delta, 0) // useless before the first full picture
-	a.phone.show(key, 1)
-	a.phone.show(delta, 1)
+	a.phone.show(0, delta, 0) // useless before the first full picture
+	a.phone.show(0, key, 1)
+	a.phone.show(0, delta, 1)
 	c, err := dial("X")
 	if err != nil {
 		t.Fatal(err)

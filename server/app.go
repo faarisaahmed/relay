@@ -30,6 +30,7 @@ type Config struct {
 	AdminPort int         `json:"adminPort"` // setup page, this Mac only
 	PublicURL string      `json:"publicURL,omitempty"`
 	APNs      *APNsConfig `json:"apns,omitempty"`
+	Giphy     string      `json:"giphy,omitempty"` // key for the GIF search
 }
 
 type App struct {
@@ -41,6 +42,9 @@ type App struct {
 	push  *Pusher
 	phone *Phone
 	demo  bool
+
+	demoName string     // the made-up account's username
+	gifMu    sync.Mutex // guards cfg.Giphy
 
 	container *sqlstore.Container
 	cliMu     sync.RWMutex

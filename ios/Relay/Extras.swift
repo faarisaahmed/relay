@@ -393,6 +393,7 @@ struct ProfileView: View {
             Section { VStack(spacing: 10) { ZStack { Avatar(jid: app.me, size: 110); if busy { ProgressView() } }; PhotosPicker(selection: $photo, matching: .images) { Text("Change photo") } }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
             Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name") } footer: { Text("People you message see this if they haven't saved your number.") }
             Section("About") { HStack { TextField("About", text: $about, axis: .vertical); if about != was { Button("Save") { save("about", about); was = about }.buttonStyle(.borderless) } } }
+            UsernameSection()
             Section { LabeledContent("Number", value: AppModel.phone(String(app.me.prefix { $0 != "@" }))) }
         }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .task { name = app.state?.name ?? ""; if let p: Person = try? await app.api?.get("person", ["jid": app.me]) { about = p.about ?? ""; was = about } }

@@ -119,6 +119,11 @@ struct Prefs: Codable, Equatable {
     var statusTab = true
     var callButton = true
     var communityTab = true
+    var callsTab = true
+    var broadcasts: [Broadcast] = []
+    var trusted: Set<String> = []   // strangers you said are fine
+    var strangers = true            // warn about them
+    var arrivals: [Arrival] = []
     var watchMac = true             // say so when the Mac stops answering
     var snippets: [Snippet] = []
     var notes: [String: String] = [:]

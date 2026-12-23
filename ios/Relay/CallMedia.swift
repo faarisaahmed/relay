@@ -8,6 +8,10 @@ final class CallMedia: ObservableObject {
     @Published private(set) var lost = false    // looking for the Mac again
     @Published private(set) var showing = false // their picture is up
     @Published private(set) var filming = false
+    @Published private(set) var watching: Set<Int> = [] // whose pictures are up in a group call
+    private var screens: [Int: One] = [:]
+    private var sweep: Task<Void, Never>?
+    final class One { let layer = AVSampleBufferDisplayLayer(); lazy var viewer = PictureDecoder(layer); var last = Date.distantPast; init() { layer.videoGravity = .resizeAspectFill } }
     let screen = AVSampleBufferDisplayLayer()
     let preview = AVCaptureVideoPreviewLayer()
     var muted: Bool { get { sound.muted } set { sound.muted = newValue } }
@@ -51,8 +55,29 @@ final class CallMedia: ObservableObject {
         case 0: sound.play(d.dropFirst())
         case 1 where d.count > 6:
             if viewer.show(d.dropFirst(2), turns: Int(d[d.startIndex + 1])) && !showing { showing = true }
+        case 3 where d.count > 7:
+            let who = Int(d[d.startIndex + 1]), s = one(who)
+            guard s.viewer.show(d.dropFirst(3), turns: Int(d[d.startIndex + 2])) else { return }
+            s.last = Date()
+            if !watching.contains(who) { watching.insert(who); tidy() }
         case 2: film.wantFull()
         default: break
+        }
+    }
+
+    private func one(_ n: Int) -> One { if let s = screens[n] { return s }; let s = One(); screens[n] = s; return s }
+    func layer(_ n: Int) -> CALayer { one(n).layer }
+
+    /// Someone who switched their camera off just stops sending pictures.
+    private func tidy() {
+        guard sweep == nil else { return }
+        sweep = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let gone = self.watching.filter { self.one($0).last.timeIntervalSinceNow < -4 }
+                if !gone.isEmpty { self.watching.subtract(gone) }
+            }
         }
     }
 
@@ -60,6 +85,10 @@ final class CallMedia: ObservableObject {
         loop?.cancel()
         loop = nil
         pipe.use(nil)
+        sweep?.cancel()
+        sweep = nil
+        screens.values.forEach { $0.viewer.reset() }
+        (screens, watching) = ([:], [])
         sound.stop()
         camera(on: false)
         viewer.reset()

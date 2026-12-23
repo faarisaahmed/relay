@@ -375,8 +375,9 @@ struct ChattingSettings: View {
             Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
             Section("Tabs") {
                 Toggle("Show Updates", isOn: $style.prefs.statusTab)
+                Toggle("Show Calls", isOn: $style.prefs.callsTab)
                 Toggle("Show Communities", isOn: $style.prefs.communityTab)
-                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) }; if style.prefs.communityTab { Text("Communities").tag(3) } }
+                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) }; if style.prefs.callsTab { Text("Calls").tag(4) }; if style.prefs.communityTab { Text("Communities").tag(3) } }
             }
         }.listRowBackground(Theme.theirs) }.themed()
         .navigationTitle("Chatting").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
@@ -404,6 +405,7 @@ struct PrivacySettings: View {
     var body: some View {
         Form { Group {
             Section { Toggle("Require Face ID", isOn: $lock) }
+            Section { Toggle("Warn me about strangers", isOn: $style.prefs.strangers) } footer: { Text("Shows what's known about someone new before you answer.") }
             Section {
                 Toggle("Send read receipts", isOn: Binding(get: { !style.prefs.hideRead }, set: { style.prefs.hideRead = !$0 }))
                 Toggle("Show when I'm typing", isOn: Binding(get: { !style.prefs.hideTyping }, set: { style.prefs.hideTyping = !$0 }))
