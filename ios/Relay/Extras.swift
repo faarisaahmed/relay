@@ -2,9 +2,14 @@ import AVKit
 import BackgroundTasks
 import Network
 import PhotosUI
+import QuickLook
 import Speech
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
+#if canImport(Translation)
+import Translation
+#endif
 
 // MARK: catching up
 
@@ -124,7 +129,7 @@ struct LaterBar: View {
                 Button { showing = true } label: {
                     HStack(spacing: 8) {
                         Image(systemName: bad ? "exclamationmark.triangle.fill" : "clock").foregroundStyle(bad ? .red : Theme.accent)
-                        Text(bad ? "A scheduled message wasn't sent" : list.count == 1 ? "Scheduled for \(Clock.full(f.date))" : "\(list.count) scheduled messages").foregroundStyle(Color.primary)
+                        Text(bad ? "A scheduled message wasn't sent" : list.count == 1 ? "Scheduled for \(Clock.mid(f.date))" : "\(list.count) scheduled messages").foregroundStyle(Color.primary)
                         Spacer(); Image(systemName: "chevron.right").foregroundStyle(Theme.faint)
                     }.font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8).background(Theme.bar).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -403,5 +408,134 @@ extension AppModel {
             files.forgetAvatar(jid, version: chats[jid]?.avatar)
             objectWillChange.send()
         } catch { toast = error.localizedDescription }
+    }
+}
+
+// MARK: translation
+
+enum Translate {
+    /// Apple's own translator, on the phone. It came with iOS 17.4.
+    static var works: Bool {
+        #if canImport(Translation)
+        if #available(iOS 17.4, *) { return true }
+        #endif
+        return false
+    }
+}
+
+extension View {
+    @ViewBuilder func translates(_ text: Binding<String?>) -> some View {
+        #if canImport(Translation)
+        if #available(iOS 17.4, *) { translationPresentation(isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } }), text: text.wrappedValue ?? "") } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+// MARK: editing before sending
+
+/// The system's editor: draw, crop, rotate and add text to photos, or trim videos.
+struct Markup: UIViewControllerRepresentable {
+    let url: URL
+    let changed: () -> Void
+    @Environment(\.dismiss) var dismiss
+    func makeCoordinator() -> C { C(self) }
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let q = QLPreviewController()
+        q.dataSource = context.coordinator; q.delegate = context.coordinator
+        q.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { _ in q.dismiss(animated: true) })
+        return UINavigationController(rootViewController: q)
+    }
+    func updateUIViewController(_ c: UINavigationController, context: Context) {}
+    final class C: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        let p: Markup
+        init(_ p: Markup) { self.p = p }
+        func numberOfPreviewItems(in c: QLPreviewController) -> Int { 1 }
+        func previewController(_ c: QLPreviewController, previewItemAt i: Int) -> QLPreviewItem { p.url as NSURL }
+        func previewController(_ c: QLPreviewController, editingModeFor i: QLPreviewItem) -> QLPreviewItemEditingMode { .updateContents }
+        func previewController(_ c: QLPreviewController, didUpdateContentsOf i: QLPreviewItem) { p.changed() }
+        func previewControllerDidDismiss(_ c: QLPreviewController) { p.dismiss() }
+    }
+}
+
+enum TextSticker {
+    /// Bold words with a white edge, as large as fits the square.
+    static func draw(_ s: String, _ rgb: UInt32) -> Data? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let side: CGFloat = 512, room = CGSize(width: side - 48, height: side - 48), p = NSMutableParagraphStyle()
+        p.alignment = .center
+        var size: CGFloat = 200, box = CGRect.zero
+        func text(_ extra: [NSAttributedString.Key: Any]) -> NSAttributedString {
+            let f = UIFont.systemFont(ofSize: size, weight: .heavy), round = f.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? f
+            return NSAttributedString(string: t, attributes: [.font: round, .paragraphStyle: p].merging(extra) { $1 })
+        }
+        while size > 18 {
+            box = text([:]).boundingRect(with: CGSize(width: room.width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil)
+            let word = t.split(whereSeparator: \.isWhitespace).map { NSAttributedString(string: String($0), attributes: text([:]).attributes(at: 0, effectiveRange: nil)).size().width }.max() ?? 0
+            if box.height <= room.height && word <= room.width { break }
+            size -= 6
+        }
+        let at = CGRect(x: 24, y: (side - box.height) / 2, width: room.width, height: box.height)
+        let c = UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { _ in
+            text([.strokeColor: UIColor.white, .strokeWidth: 16]).draw(with: at, options: .usesLineFragmentOrigin, context: nil)
+            text([.foregroundColor: c]).draw(with: at, options: .usesLineFragmentOrigin, context: nil)
+        }
+    }
+}
+
+// MARK: files from other apps
+
+extension AppModel {
+    /// "Open in Relay" from the share sheet of another app.
+    func receive(_ u: URL) {
+        let ok = u.startAccessingSecurityScopedResource()
+        defer { if ok { u.stopAccessingSecurityScopedResource() } }
+        let to = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true).appendingPathComponent(u.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: u, to: to)
+            shared = .init(url: to, title: u.lastPathComponent)
+        } catch { toast = "Couldn't read \(u.lastPathComponent)." }
+    }
+}
+
+struct SharedFile: View {
+    let url: URL
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var picked: [String] = []
+    @State private var busy = false
+    var body: some View {
+        NavigationStack {
+            PeoplePicker(picked: $picked, chats: true, limit: 5).navigationTitle("Send \(url.lastPathComponent)").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button("Send") { send() }.disabled(picked.isEmpty) } }
+                }
+        }.onDisappear { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
+    private func send() {
+        busy = true
+        Task {
+            for j in picked { if let d = await Prepare.file(url, app.files) { app.send([d], caption: "", to: j) } else { app.toast = "Couldn't read that file." } }
+            dismiss()
+        }
+    }
+}
+
+extension Prepare {
+    static func file(_ u: URL, _ files: Files) async -> Draft? {
+        let t = UTType(filenameExtension: u.pathExtension)
+        if t?.conforms(to: .image) ?? false, let b = try? Data(contentsOf: u), let d = await photo(b, files) { return d }
+        let copy = files.newOutgoing(u.pathExtension.isEmpty ? "bin" : u.pathExtension)
+        guard (try? FileManager.default.copyItem(at: u, to: copy)) != nil else { return nil }
+        if t?.conforms(to: .movie) ?? false, let d = await video(copy, files) { return d }
+        guard FileManager.default.fileExists(atPath: copy.path) || (try? FileManager.default.copyItem(at: u, to: copy)) != nil else { return nil }
+        return Draft(kind: t?.conforms(to: .audio) ?? false ? "audio" : "document", url: copy, name: u.lastPathComponent, mime: t?.preferredMIMEType ?? "application/octet-stream")
     }
 }

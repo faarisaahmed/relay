@@ -226,7 +226,7 @@ func (a *App) CatchUp() (*CatchUp, error) {
 	a.store.mu.RLock()
 	var chats []Chat
 	for _, c := range a.store.chats {
-		if !c.Archived && !c.Channel && !c.Community {
+		if !c.Archived && !c.Channel && !c.Community && !c.Private {
 			chats = append(chats, *c)
 		}
 	}
@@ -279,6 +279,8 @@ func (a *App) CatchUp() (*CatchUp, error) {
 	out.Waiting = out.Waiting[:min(len(out.Waiting), 15)]
 	return out, nil
 }
+
+func (a *App) isPrivate(chat string) bool { c := a.store.Chat(chat); return c != nil && c.Private }
 
 func asks(text string) bool { return strings.ContainsAny(text, "?？؟") }
 
@@ -364,13 +366,13 @@ func (a *App) Export(w io.Writer, chat string) error {
 // ---- looking after itself ----
 
 type Health struct {
-	Backup    int64 `json:"backup,omitempty"` // when the newest one was made
-	Free      int64 `json:"free"`
-	Tailscale bool  `json:"tailscale"`
-	Battery   int   `json:"battery"` // percent if running on it, otherwise -1
-	Push      bool  `json:"push"`
-	Since     int64 `json:"since"` // when the bridge started
-	Later     int   `json:"later"`
+	Backup    int64  `json:"backup,omitempty"` // when the newest one was made
+	Free      int64  `json:"free"`
+	Tailscale bool   `json:"tailscale"`
+	Battery   int    `json:"battery"` // percent if running on it, otherwise -1
+	Push      bool   `json:"push"`
+	Since     int64  `json:"since"` // when the bridge started
+	Later     int    `json:"later"`
 	WA        string `json:"wa"`
 }
 

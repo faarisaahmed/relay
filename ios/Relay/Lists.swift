@@ -1,3 +1,4 @@
+import LocalAuthentication
 import SwiftUI
 
 struct ConnectionBar: View {
@@ -75,6 +76,7 @@ struct ChatList: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { Button { app.push(.starred) } label: { Image(systemName: "star") }.accessibilityLabel("Starred messages") }
             ToolbarItem(placement: .navigationBarLeading) { Button { app.push(.catchup) } label: { Image(systemName: "checklist") }.accessibilityLabel("Catch up") }
+            ToolbarItem(placement: .primaryAction) { Menu { Button { app.list.filter(\.hasUnread).forEach { app.markRead($0.jid) } } label: { Label("Mark all as read", systemImage: "envelope.open") }.disabled(!app.list.contains(where: \.hasUnread)) } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More") }
             ToolbarItem(placement: .primaryAction) { Button { composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat") }
         }
         .sheet(isPresented: $composing) { NewChat().environmentObject(app) }
@@ -96,6 +98,9 @@ struct ChatList: View {
             Button { app.push(.archived) } label: {
                 HStack(spacing: 13) { Image(systemName: "archivebox").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Archived").font(.body.weight(.medium)); Spacer(); Text("\(app.archived.count)").font(.footnote).foregroundStyle(Theme.faint) }
             }.listRowBackground(Color.clear)
+        }
+        if filter == "All" && !app.hidden.isEmpty {
+            Button { app.push(.locked) } label: { HStack(spacing: 13) { Image(systemName: "lock").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Locked chats").font(.body.weight(.medium)); Spacer(); if app.hidden.contains(where: \.hasUnread) { Circle().fill(Theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread") } } }.listRowBackground(Color.clear)
         }
         if shown.isEmpty {
             Text(filter.hasPrefix("list:") ? "Hold a chat to add it to this list." : filter == "Unread" ? "You're all caught up." : app.state?.wa == "connected" ? "Your chats will appear here." : "No chats yet.").foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 60).listRowSeparator(.hidden).listRowBackground(Color.clear)
@@ -124,7 +129,7 @@ struct ChatLink: View {
     @Binding var deleting: Chat?
     @EnvironmentObject var app: AppModel
     var body: some View {
-        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: app.title(c.jid), parent: c.isNews ? nil : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
+        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: c.isNews ? app.name(c.jid) : app.title(c.jid), parent: c.isNews ? "Announcements" : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
             .buttonStyle(.plain).listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .listRowBackground(c.isPinned ? Theme.chip.opacity(0.35) : Color.clear)
             .listRowSeparator(Style.shared.look.dividers ? .automatic : .hidden)
@@ -137,6 +142,7 @@ struct ChatLink: View {
                     Button { app.set(c, "pin", c.isPinned ? 0 : 1) } label: { Label(c.isPinned ? "Unpin" : "Pin", systemImage: "pin") }
                     Button { app.set(c, "archive", c.isArchived ? 0 : 1) } label: { Label(c.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") }
                     MuteMenu(c: c)
+                    Button { app.set(c, "lock", c.isPrivate ? 0 : 1); if !c.isPrivate { app.toast = "Moved to Locked chats." } } label: { Label(c.isPrivate ? "Unlock chat" : "Lock chat", systemImage: c.isPrivate ? "lock.open" : "lock") }
                 }
                 if !c.isChannel, !Style.shared.prefs.folders.isEmpty {
                     Menu {
@@ -239,6 +245,27 @@ struct Archived: View {
     }
 }
 
+/// Chats that need Face ID each time.
+struct LockedChats: View {
+    @EnvironmentObject var app: AppModel
+    @State private var deleting: Chat?
+    @State private var open = false
+    @Environment(\.scenePhase) var phase
+    var body: some View {
+        Group {
+            if open {
+                List(app.hidden) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).scrollContentBackground(.hidden)
+                    .overlay { if app.hidden.isEmpty { Text("No locked chats").foregroundStyle(Theme.faint) } }
+            } else { VStack(spacing: 16) { Image(systemName: "lock.fill").font(.system(size: 40)).foregroundStyle(Theme.accent); Button("Unlock", action: unlock).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .background(Theme.bar).navigationTitle("Locked chats").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if !open { unlock() } }
+        .onChange(of: phase) { if $0 == .background { open = false; app.path.removeAll { $0 != .locked } } }
+        .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { c in Button("Delete chat", role: .destructive) { app.set(c, "delete", 1) } }
+    }
+    private func unlock() { LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your locked chats") { ok, _ in if ok { DispatchQueue.main.async { open = true } } } }
+}
+
 struct Starred: View {
     @EnvironmentObject var app: AppModel
     @State private var list: [Message]?
@@ -246,7 +273,7 @@ struct Starred: View {
         List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain) }
             .listStyle(.plain).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
             .overlay { if let list, list.isEmpty { Text("Hold a message and tap Star to keep it here.").foregroundStyle(Theme.faint) } }
-            .task { do { list = try await app.api?.get("starred") } catch { app.toast = error.localizedDescription } }
+            .task { do { let l: [Message]? = try await app.api?.get("starred"); list = l?.filter { app.chats[$0.chat.group]?.isPrivate != true } } catch { app.toast = error.localizedDescription } }
     }
 }
 

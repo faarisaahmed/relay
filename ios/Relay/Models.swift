@@ -162,12 +162,14 @@ struct Chat: Codable, Equatable, Identifiable, Hashable {
     var community: Bool?
     var parent: String?
     var news: Bool?
+    var `private`: Bool?
     var seq: Int64
 
     var id: String { jid }
     var isChannel: Bool { channel ?? false }
     var isCommunity: Bool { community ?? false }
     var isNews: Bool { news ?? false }
+    var isPrivate: Bool { `private` ?? false }
     var isGroup: Bool { group ?? false }
     var isPinned: Bool { (pinned ?? 0) > 0 }
     var isArchived: Bool { archived ?? false }

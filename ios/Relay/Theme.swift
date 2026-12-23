@@ -111,6 +111,9 @@ enum Clock {
 
     static func full(_ d: Date) -> String { "\(day(d)) at \(time(d))" }
 
+    /// The same inside a sentence.
+    static func mid(_ d: Date) -> String { let s = full(d); return ["Today", "Tomorrow", "Yesterday"].contains { s.hasPrefix($0) } ? s.prefix(1).lowercased() + s.dropFirst() : s }
+
     private static func recent(_ d: Date) -> Bool { abs(d.timeIntervalSinceNow) < 6 * 86400 }
 
     static func length(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }

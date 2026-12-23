@@ -17,6 +17,9 @@ struct ChatView: View {
     @State private var pinning: Message?
     @State private var remind: Message?
     @State private var canceling: Message?
+    @State private var forwardAll = false
+    @State private var deleteAll = false
+    @State private var translating: String?
 
     struct Held { var m: Message; var image: UIImage; var frame: CGRect }
     struct Doc: Identifiable { var id: String { url.path }; var url: URL; var title: String }
@@ -37,8 +40,8 @@ struct ChatView: View {
                 if chat.loadingOlder { ProgressView().padding(8).background(.regularMaterial, in: Circle()).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 8) }
                 if away { downButton }
             }
-            if !thread { LaterBar(jid: chat.jid) }
-            if record?.readOnly ?? false {
+            if !thread && !chat.picking { LaterBar(jid: chat.jid) }
+            if chat.picking { pickBar } else if record?.readOnly ?? false {
                 Text(record?.isChannel ?? false ? "Only this channel's admins can post." : record?.isNews ?? false ? "Only community admins can post here. You can reply to and react to announcements." : "Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
             } else { Composer(chat: chat, focus: $typing) }
         }
@@ -58,6 +61,13 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.14), value: held?.m.id)
         .fullScreenCover(item: $viewing) { m in Viewer(items: chat.messages.reversed().filter { ["image", "video", "ptv"].contains($0.kind) && !$0.isRevoked && $0.viewOnce != true }, at: m.id).environmentObject(app) }
         .sheet(item: $document) { QuickLook(url: $0.url, title: $0.title).ignoresSafeArea() }
+        .translates($translating)
+        .sheet(isPresented: $forwardAll, onDismiss: { chat.pick(nil) }) { Forward(list: chat.picked).environmentObject(app) }
+        .confirmationDialog("Delete \(chat.picks.count) messages?", isPresented: $deleteAll, titleVisibility: .visible) {
+            let l = chat.picked
+            if l.allSatisfy(canRevoke) { Button("Delete for everyone", role: .destructive) { chat.pick(nil); l.forEach { chat.delete($0, everyone: true) } } }
+            Button("Delete for me", role: .destructive) { chat.pick(nil); l.forEach { chat.delete($0, everyone: false) } }
+        }
         .fullScreenCover(item: $once) { m in OnceView(m: m).environmentObject(app) }
         .sheet(item: $remind) { m in TimePicker(title: "Remind me", button: "Set reminder") { d in Task { let ok = await Reminders.add(m, at: d, title: app.title(chat.jid.group), text: app.summary(m)); app.toast = ok ? "You'll be reminded " + Clock.full(d) : "Allow notifications for Relay in Settings to get reminders." } } }
         .confirmationDialog("Pin for everyone in this chat", isPresented: Binding(get: { pinning != nil }, set: { if !$0 { pinning = nil } }), titleVisibility: .visible, presenting: pinning) { m in Button("24 hours") { app.pin(m, days: 1) }; Button("7 days") { app.pin(m, days: 7) }; Button("30 days") { app.pin(m, days: 30) } }
@@ -105,6 +115,20 @@ struct ChatView: View {
         return record?.isGroup ?? false ? "Tap for group details" : nil
     }
 
+    private var pickBar: some View {
+        let l = chat.picked, words = l.filter { !$0.body.isEmpty }
+        return HStack(spacing: 22) {
+            Button("Cancel") { chat.pick(nil) }
+            Spacer()
+            Text("\(l.count) selected").font(.subheadline).foregroundStyle(Theme.faint)
+            Spacer()
+            Button { UIPasteboard.general.string = words.map { app.readable($0.body, $0.mentions) }.joined(separator: "\n"); chat.pick(nil) } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy").disabled(words.isEmpty)
+            Button { l.filter { !$0.isStarred }.forEach(chat.star); chat.pick(nil) } label: { Image(systemName: "star") }.accessibilityLabel("Star").disabled(l.isEmpty)
+            Button { forwardAll = true } label: { Image(systemName: "arrowshape.turn.up.right") }.accessibilityLabel("Forward").disabled(l.isEmpty || l.contains { $0.once || $0.isRevoked || ["poll", "event", "invite", "unsupported"].contains($0.kind) })
+            Button { deleteAll = true } label: { Image(systemName: "trash") }.tint(.red).accessibilityLabel("Delete").disabled(l.isEmpty)
+        }.tint(Theme.accent).padding(.horizontal, 16).frame(height: 52).background(Theme.bar.ignoresSafeArea(edges: .bottom))
+    }
+
     private var downButton: some View {
         Button { if let f = chat.rows.first { chat.jump = .init(id: f.id, flash: false) } } label: {
             Image(systemName: "chevron.down").font(.body.weight(.semibold)).foregroundStyle(Theme.accent).frame(width: 40, height: 40).background(Theme.bar, in: Circle()).shadow(color: .black.opacity(0.18), radius: 4, y: 1)
@@ -133,7 +157,9 @@ struct ChatView: View {
         case .info: info = m
         case .delete: deleting = m
         case .retry: app.retry(m)
-        case .privately: app.push(.chat(m.sender))
+        case .privately: app.carry = m; app.push(.chat(m.sender))
+        case .select: chat.pick(m)
+        case .translate: translating = app.readable(m.body, m.mentions)
         case .emoji: showEmoji = m
         }
     }
@@ -141,7 +167,7 @@ struct ChatView: View {
 
 /// Reactions and actions around a message you're holding.
 struct HoldMenu: View {
-    enum Action { case reply, copy, forward, edit, star, info, delete, retry, privately, emoji, pin, remind, cancel }
+    enum Action { case reply, copy, forward, edit, star, info, delete, retry, privately, emoji, pin, remind, cancel, select, translate }
     let held: ChatView.Held
     @ObservedObject var chat: ChatModel
     let close: () -> Void
@@ -157,15 +183,17 @@ struct HoldMenu: View {
         }
         let c = chat.record, news = c?.isNews ?? false
         var out: [(Action, String, String)] = c?.readOnly != true || news ? [(.reply, "Reply", "arrowshape.turn.up.left")] : []
-        if chat.isGroup && !m.mine { out.append((.privately, "Message privately", "person")) }
+        if chat.isGroup && !m.mine { out.append((.privately, "Reply privately", "person")) }
         if !m.body.isEmpty { out.append((.copy, "Copy", "doc.on.doc")) }
         if !m.once && !["poll", "event", "invite"].contains(m.kind) { out.append((.forward, "Forward", "arrowshape.turn.up.right")) }
         if m.mine && ["text", "image", "video", "document"].contains(m.kind) && m.date.timeIntervalSinceNow > -15 * 60 && m.status > 0 { out.append((.edit, "Edit", "pencil")) }
+        if !m.body.isEmpty, Translate.works { out.append((.translate, "Translate", "character.bubble")) }
         out.append((.star, m.isStarred ? "Unstar" : "Star", m.isStarred ? "star.slash" : "star"))
         if !chat.jid.isThread, m.seq > 0, c?.readOnly != true { out.append((.pin, m.isPinned ? "Unpin" : "Pin", m.isPinned ? "pin.slash" : "pin")) }
         out.append((.remind, "Remind me", "alarm"))
         if m.mine, m.event != nil, m.event?.canceled != true { out.append((.cancel, "Cancel event", "calendar.badge.minus")) }
         if m.mine { out.append((.info, "Info", "info.circle")) }
+        out.append((.select, "Select", "checkmark.circle"))
         out.append((.delete, "Delete", "trash"))
         return out
     }
@@ -255,10 +283,12 @@ struct ChatSearch: View {
     @Environment(\.dismiss) var dismiss
     @State private var q = ""
     @State private var found: [Message] = []
+    @State private var day = Date()
     var body: some View {
         NavigationStack {
             List(found) { m in Button { dismiss(); chat.go(to: m.id) } label: { FoundRow(m: m, title: app.name(m.sender)) }.buttonStyle(.plain) }
                 .listStyle(.plain).overlay { if found.isEmpty && q.count > 1 { Text("Nothing found").foregroundStyle(Theme.faint) } }
+                .safeAreaInset(edge: .bottom) { if q.isEmpty { HStack { DatePicker("Go to a day", selection: $day, in: ...Date(), displayedComponents: .date); Button("Go", action: jump).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.padding(14).background(Theme.bar) } }
                 .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(app.title(chat.jid))")
                 .task(id: q) {
                     try? await Task.sleep(nanoseconds: 180_000_000)
@@ -266,6 +296,21 @@ struct ChatSearch: View {
                     if let r: [Message] = try? await app.api?.get("search", ["q": q, "chat": chat.jid]), !Task.isCancelled { found = r }
                 }
                 .navigationTitle("Search").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+extension ChatSearch {
+    /// The first message of the chosen day, or the closest before it.
+    private func jump() {
+        let c = Calendar.current, from = c.startOfDay(for: day), to = c.date(byAdding: .day, value: 1, to: from)!
+        app.run { api in
+            let l: [Message] = try await api.get("messages", ["chat": chat.jid, "before": "\(Int64(to.timeIntervalSince1970 * 1000))", "n": "200"])
+            await MainActor.run {
+                guard let m = l.last(where: { $0.date >= from }) ?? l.first else { app.toast = "Nothing that far back is on your Mac."; return }
+                dismiss()
+                chat.go(to: m.id)
+            }
         }
     }
 }

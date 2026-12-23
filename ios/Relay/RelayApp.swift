@@ -19,6 +19,8 @@ struct RelayApp: App {
                 .task { await Preview.run(app) }
                 #endif
                 .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
+                .onOpenURL { u in if u.isFileURL { app.receive(u) } }
+                .sheet(item: $app.shared) { SharedFile(url: $0.url).environmentObject(app) }
                 .sheet(item: $app.invitation) { InviteSheet(ref: $0).environmentObject(app) }
                 .overlay { CallCover().environmentObject(app) }
                 .overlay(alignment: .top) { Toast(text: $app.toast) }
@@ -80,6 +82,7 @@ struct Page: View {
         case .gallery(let j): Gallery(jid: j)
         case .community(let j): CommunityPage(jid: j)
         case .catchup: CatchUpView()
+        case .locked: LockedChats()
         }
     }
 }

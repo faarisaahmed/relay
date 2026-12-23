@@ -698,6 +698,10 @@ func (a *App) ChatAction(ctx context.Context, chat, action string, value int64) 
 	if err != nil {
 		return err
 	}
+	if action == "lock" { // only Relay knows about this one
+		a.update(false, func(t *Tx) { t.Chat(chat).Private = value != 0 })
+		return nil
+	}
 	target, ts, key := a.lastRef(chat)
 	var patch *appstate.PatchInfo
 	set := func(p appstate.PatchInfo) { patch = &p }

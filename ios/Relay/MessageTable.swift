@@ -151,7 +151,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     }
 
     @objc private func held(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, let (m, c) = message(at: g.location(in: tableView)) else { return }
+        guard g.state == .began, !chat.picking, let (m, c) = message(at: g.location(in: tableView)) else { return }
         Haptic.tap(.medium)
         hold(m, c)
     }
@@ -166,7 +166,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     }
 
     @objc private func doubled(_ g: UITapGestureRecognizer) {
-        guard let (m, _) = message(at: g.location(in: tableView)), !m.isRevoked, m.seq > 0 else { return }
+        guard !chat.picking, let (m, _) = message(at: g.location(in: tableView)), !m.isRevoked, m.seq > 0 else { return }
         let what = Style.shared.prefs.doubleTap
         guard !what.isEmpty else { return }
         Haptic.tap(.light)
@@ -180,7 +180,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let p = g as? UIPanGestureRecognizer, p !== tableView.panGestureRecognizer else { return true }
-        guard Style.shared.prefs.swipeReply else { return false }
+        guard Style.shared.prefs.swipeReply, !chat.picking else { return false }
         let v = p.velocity(in: tableView)
         // The screen edge belongs to the system's "back" swipe.
         return v.x > 0 && v.x > abs(v.y) * 1.6 && p.location(in: tableView).x > 28

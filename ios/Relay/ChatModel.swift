@@ -10,6 +10,7 @@ struct Row: Equatable, Identifiable {
     var sender: String? // set when the name should be shown
     var group = false
     var tag: String?
+    var picked: Bool? // while choosing several messages
     var news = false // replies open below
     var names = 0 // changes when contact names do, to redraw
 
@@ -28,6 +29,8 @@ final class ChatModel: ObservableObject {
     @Published private(set) var note: String? // why there is nothing further back
     @Published var reply: Message?
     @Published var editing: Message?
+    @Published private(set) var picking = false
+    private(set) var picks: Set<String> = []
     @Published var jump: Jump?
     @Published private(set) var pinVersion = 0
     private(set) var members: [Member] = []
@@ -48,9 +51,23 @@ final class ChatModel: ObservableObject {
         self.app = app
         if let c = app.chats[jid], c.unreadCount > 0 { marker = (c.readTs ?? 0, c.unreadCount) }
         app.watch(self)
+        if let m = app.carry { app.carry = nil; reply = m }
         Task { await open() }
         loadMembers()
     }
+
+    // MARK: choosing several
+
+    func pick(_ m: Message?) {
+        guard let m else { picking = false; picks = []; return build() }
+        picking = true
+        let ids = album(of: m).map(\.id)
+        if picks.contains(m.id) { picks.subtract(ids) } else { picks.formUnion(ids) }
+        Haptic.pick()
+        build()
+    }
+
+    var picked: [Message] { messages.filter { picks.contains($0.id) }.reversed() }
 
     var isGroup: Bool { jid.isGroup }
     var record: Chat? { app.chats[jid.group] }
@@ -224,7 +241,7 @@ final class ChatModel: ObservableObject {
             }
             let album = i > start ? Array(messages[start...i].reversed()) : [], oldest = messages[i], older = i + 1 < messages.count ? messages[i + 1] : nil
             let first = !joins(older)
-            out.append(Row(id: oldest.id, kind: album.isEmpty ? .message(m) : .album(album), first: first, last: !joins(newer), sender: group && first && !m.mine && m.kind != "system" ? app.name(m.sender) : nil, group: group, tag: tags[m.sender], news: news, names: group || m.mentions != nil ? v : 0))
+            out.append(Row(id: oldest.id, kind: album.isEmpty ? .message(m) : .album(album), first: first, last: !joins(newer), sender: group && first && !m.mine && m.kind != "system" ? app.name(m.sender) : nil, group: group, tag: tags[m.sender], picked: picking && m.kind != "system" ? picks.contains(m.id) : nil, news: news, names: group || m.mentions != nil ? v : 0))
             if let k = marker, !m.mine, m.ts > k.after, older.map({ $0.ts <= k.after }) ?? true { out.append(Row(id: "unread", kind: .unread(k.count))) }
             if older.map({ !cal.isDate($0.date, inSameDayAs: m.date) }) ?? true {
                 let day = cal.startOfDay(for: m.date)

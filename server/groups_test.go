@@ -346,6 +346,25 @@ func TestBackupAndExport(t *testing.T) {
 	}
 }
 
+func TestLockedChats(t *testing.T) {
+	a := demoApp(t)
+	if hits, _ := a.store.Search("shed key", ""); len(hits) != 1 {
+		t.Fatalf("found %d", len(hits))
+	}
+	if err := a.ChatAction(t.Context(), yardJID, "lock", 1); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := a.store.Search("shed key", ""); len(hits) != 0 {
+		t.Error("a locked chat turns up in the search")
+	}
+	if hits, _ := a.store.Search("shed key", yardJID); len(hits) != 1 {
+		t.Error("searching inside it should still work")
+	}
+	if c, _ := a.CatchUp(); !a.isPrivate(yardJID) || slices.ContainsFunc(c.ForYou, func(m *Message) bool { return m.Chat == yardJID }) || len(c.Events) != 0 {
+		t.Error("a locked chat shows in the catch-up")
+	}
+}
+
 func TestGroupBits(t *testing.T) {
 	for in, want := range map[string]string{"https://chat.whatsapp.com/AbC123": "AbC123", "chat.whatsapp.com/invite/AbC123?mode=x": "AbC123", " AbC123 ": "AbC123"} {
 		if got := inviteCode(in); got != want {

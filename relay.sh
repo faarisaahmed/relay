@@ -14,6 +14,7 @@ usage() {
 ./relay.sh start      start it (it also starts by itself at login)
 ./relay.sh stop       stop it until the next start or login
 ./relay.sh status     is it running?
+./relay.sh check      is this Mac ready to be relied on? Says what to change
 ./relay.sh pair       show the pairing code for the phone here
 ./relay.sh logs       follow the log
 ./relay.sh push       turn on notifications: push <AuthKey_….p8> <team ID>
@@ -64,6 +65,29 @@ P
   print "Relay didn't start. The end of its log:"; tail -5 "$DIR/relay.log"; exit 1
 }
 
+# Looks at what could keep messages from reaching the phone. Changes nothing.
+check() {
+  local bad=0
+  ok() { print "  ok    $1"; }
+  fix() { print "  FIX   $1"; bad=1; }
+  tip() { print "  tip   $1"; }
+  if running; then ok "Relay is running"; else fix "Relay isn't running. Start it with ./relay.sh start"; fi
+  if pmset -g batt | grep -q InternalBattery; then
+    if pmset -g batt | grep -q "'AC Power'"; then ok "Plugged in"; else fix "Running on battery. Plug it in"; fi
+    tip "Keep the lid open, or connect a display. A closed MacBook goes to sleep"
+  elif pmset -g custom | grep -q 'autorestart *0'; then fix "It stays off after a power cut. Run: sudo pmset -a autorestart 1"
+  else ok "Turns back on after a power cut"; fi
+  if fdesetup isactive >/dev/null 2>&1; then tip "FileVault is on, so after a restart Relay only starts once you've logged in"; fi
+  if softwareupdate --schedule 2>/dev/null | grep -qi 'on'; then tip "Automatic macOS updates can restart this Mac at night. Log in again afterwards"; fi
+  if ifconfig | awk '/inet 100\./{split($2,a,".");if(a[2]>=64&&a[2]<=127)f=1}END{exit !f}'; then ok "Tailscale is on, so the phone can reach it from anywhere"; else fix "Only reachable at home. Install Tailscale here and on the phone (tailscale.com/download)"; fi
+  if grep -q '"apns"' "$DIR/config.json" 2>/dev/null; then ok "Notifications are set up"; else fix "No notifications while the app is closed. See ./relay.sh push"; fi
+  local free=$(df -g "$HOME" | awk 'NR==2{print $4}')
+  if (( free > 5 )); then ok "$free GB free"; else fix "Only $free GB free"; fi
+  local b=($DIR/backups/relay-*.db(NOm))
+  if (( $#b )); then ok "Newest backup: ${${b[1]:t:r}#relay-}"; else tip "No backup yet. The first is made a minute after Relay starts"; fi
+  (( bad )) && print "Fix the lines above to rely on this Mac." || print "This Mac is ready."
+}
+
 port() { sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$DIR/config.json" 2>/dev/null | head -1 | grep . || print 8787; }
 
 case ${1:-} in
@@ -71,6 +95,7 @@ case ${1:-} in
   start) start ;;
   stop) stop; print "Relay is stopped." ;;
   status) if running; then print "Relay is running."; tail -3 "$DIR/relay.log"; else print "Relay is not running."; exit 1; fi ;;
+  check) check ;;
   pair) "$BIN" -dir "$DIR" pair 2>/dev/null ;;
   push)
     [[ -n $3 ]] || { print "Usage: ./relay.sh push ~/Downloads/AuthKey_ABC1234567.p8 TEAMID1234"; exit 1; }

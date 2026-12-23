@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var list: [Chat] = []       // main list, pinned first
     @Published private(set) var archived: [Chat] = []
     @Published private(set) var channels: [Chat] = []
+    @Published private(set) var hidden: [Chat] = [] // locked chats
     @Published private(set) var communities: [Chat] = []
     @Published private(set) var laterVersion = 0 // changes when a scheduled message does
     @Published private(set) var groupVersion = 0 // changes when a group does
@@ -31,6 +32,8 @@ final class AppModel: ObservableObject {
     @Published var tab = 0
     @Published var toast: String?
     @Published var invitation: InviteRef?
+    @Published var shared: ChatView.Doc? // a file opened from another app
+    var carry: Message? // quoted when the next chat opens, for private replies
     var jumpTo: String? // message to show when the next chat opens
 
     private(set) var chats: [String: Chat] = [:]
@@ -246,8 +249,9 @@ final class AppModel: ObservableObject {
             let (a, b) = ($0.pinned ?? 0, $1.pinned ?? 0)
             return a != b ? a > b : ($0.ts, $0.jid) > ($1.ts, $1.jid)
         }
-        list = all.filter { !$0.isArchived && !$0.isChannel && !$0.isCommunity }
-        archived = all.filter { $0.isArchived && !$0.isChannel && !$0.isCommunity }
+        list = all.filter { !$0.isArchived && !$0.isChannel && !$0.isCommunity && !$0.isPrivate }
+        archived = all.filter { $0.isArchived && !$0.isChannel && !$0.isCommunity && !$0.isPrivate }
+        hidden = all.filter(\.isPrivate)
         communities = all.filter(\.isCommunity).sorted { ($0.name ?? "").localizedCaseInsensitiveCompare($1.name ?? "") == .orderedAscending }
         channels = all.filter(\.isChannel)
         UNUserNotificationCenter.current().setBadgeCount(list.reduce(0) { $0 + ($1.isMuted ? 0 : $1.unreadCount) }) { _ in }
@@ -358,6 +362,7 @@ final class AppModel: ObservableObject {
         case "pin": n.pinned = value == 0 ? 0 : Int64(Date().timeIntervalSince1970 * 1000)
         case "archive": n.archived = value != 0; if value != 0 { n.pinned = 0 }
         case "mute": n.mutedUntil = value
+        case "lock": n.private = value != 0
         case "unread": n.markedUnread = true
         case "ephemeral": n.ephemeral = Int(value)
         default: break
@@ -509,6 +514,7 @@ final class AppModel: ObservableObject {
         n.title = title(m.chat)
         let text = summary(m)
         n.body = c.isGroup ? "\(name(m.sender)): \(text)" : text
+        if c.isPrivate { n.title = "Relay"; n.body = "New message" }
         n.sound = .default
         n.threadIdentifier = m.chat
         n.categoryIdentifier = "MESSAGE"
@@ -536,7 +542,7 @@ final class AppModel: ObservableObject {
             do {
                 let l: Later = file == nil ? try await api.post("send", q) : try await api.upload(q, file: file!) { _ in }
                 if let file { try? FileManager.default.removeItem(at: file) }
-                toast = "Your Mac will send this " + Clock.full(l.date)
+                toast = "Your Mac will send this " + Clock.mid(l.date)
                 laterVersion += 1
             } catch { toast = error.localizedDescription; failed() }
         }
@@ -590,7 +596,7 @@ extension AppModel {
     }
 }
 
-enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup }
+enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup, locked }
 
 /// Resumes a continuation exactly once.
 final class Once<T> {

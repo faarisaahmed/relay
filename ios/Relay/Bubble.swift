@@ -7,9 +7,17 @@ struct RowView: View {
     var flash = false
     let open: (Message) -> Void
     @EnvironmentObject var app: AppModel
+    @State private var who: Message?
 
     var body: some View {
-        content.fontDesign(Theme.design)
+        if let on = row.picked {
+            HStack(spacing: 0) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Theme.accent : Theme.faint).padding(.leading, 12)
+                content.fontDesign(Theme.design).allowsHitTesting(false)
+            }.background(on ? Theme.accent.opacity(0.1) : .clear).contentShape(Rectangle()).onTapGesture { if let m = row.message { chat?.pick(m) } }.accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        } else {
+            content.fontDesign(Theme.design).sheet(item: $who) { m in Reactors(list: chat?.album(of: m).flatMap { $0.reactions ?? [] } ?? m.reactions ?? []).environmentObject(app) }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -32,7 +40,7 @@ struct RowView: View {
                 if faces { if row.last { Avatar(jid: m.sender, size: 28) } else { Color.clear.frame(width: 28, height: 1) } }
                 VStack(alignment: right ? .trailing : .leading, spacing: 0) {
                     Bubble(m: m, row: row, chat: chat, right: right, album: album, open: open)
-                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
+                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8).onTapGesture { who = m } }
                     if row.news, !m.isRevoked, m.seq > 0 {
                         Button { chat?.answer(m) } label: { (Text(Image(systemName: "bubble.left.and.bubble.right")) + Text("  " + (m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply"))).font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
                     }
@@ -69,6 +77,19 @@ struct RowView: View {
         }
         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.theirs, in: Capsule()).overlay(Capsule().stroke(Theme.canvas, lineWidth: 1.5))
         .accessibilityLabel("Reactions: " + r.map { "\($0.emoji) from \(app.name($0.sender))" }.joined(separator: ", "))
+    }
+}
+
+/// Who reacted with what.
+struct Reactors: View {
+    let list: [Reaction]
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            List(Array(list.enumerated()), id: \.offset) { _, r in HStack { Avatar(jid: r.sender, size: 38); Text(app.name(r.sender)); Spacer(); Text(r.emoji).font(.title2) } }
+                .listStyle(.plain).navigationTitle(list.count == 1 ? "1 reaction" : "\(list.count) reactions").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+        }.presentationDetents([.medium, .large])
     }
 }
 

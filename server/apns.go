@@ -181,7 +181,7 @@ func (p *Pusher) alert(m *Message, c *Chat) {
 	if c.Group && m.Kind != "system" {
 		alert["body"] = a.store.NameOf(m.Sender) + ": " + alert["body"]
 	}
-	if p.cfg.Hide {
+	if p.cfg.Hide || c.Private {
 		alert = map[string]string{"title": "Relay", "body": "New message"}
 	}
 	payload, _ := json.Marshal(map[string]any{
@@ -193,7 +193,7 @@ func (p *Pusher) alert(m *Message, c *Chat) {
 
 // ring wakes the phone for a call, even if the app isn't running.
 func (p *Pusher) ring(c PhoneCall) {
-	call := map[string]any{"id": c.ID, "chat": c.Chat, "video": c.Video, "name": pick(p.cfg.Hide, "", p.app.store.NameOf(c.Chat))}
+	call := map[string]any{"id": c.ID, "chat": c.Chat, "video": c.Video, "name": pick(p.cfg.Hide || p.app.isPrivate(c.Chat), "", p.app.store.NameOf(c.Chat))}
 	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{}, "call": call})
 	p.deliver(true, payload, c.ID)
 }

@@ -166,6 +166,7 @@ type Chat struct {
 	Community    bool   `json:"community,omitempty"` // holds groups, has no messages
 	Parent       string `json:"parent,omitempty"`    // the community this group belongs to
 	News         bool   `json:"news,omitempty"`      // a community's announcements
+	Private      bool   `json:"private,omitempty"`   // behind Face ID on the phone
 	Avatar       string `json:"avatar,omitempty"`    // picture version, changes when the photo does
 	Seq          int64  `json:"seq"`
 }

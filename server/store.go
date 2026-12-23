@@ -776,8 +776,8 @@ func (s *Store) Search(q, chat string) ([]*Message, error) {
 	if len(terms) == 0 {
 		return []*Message{}, nil
 	}
-	return queryMessages(s.db, `SELECT doc FROM messages WHERE rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?) AND (?='' OR chat=?) AND chat<>'status@broadcast' AND instr(chat,'/')=0 ORDER BY ts DESC LIMIT 200`,
-		strings.Join(terms, " "), chat, chat)
+	return queryMessages(s.db, `SELECT doc FROM messages WHERE rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?) AND (?='' OR chat=?) AND chat<>'status@broadcast' AND instr(chat,'/')=0 AND (?<>'' OR chat NOT IN (SELECT jid FROM chats WHERE json_extract(doc,'$.private'))) ORDER BY ts DESC LIMIT 200`,
+		strings.Join(terms, " "), chat, chat, chat)
 }
 
 // Post finds a channel post by its number.

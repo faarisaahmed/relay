@@ -407,6 +407,7 @@ struct DraftView: View {
     var more: (([Draft], String, Bool, Date?) -> Void)?
     @State private var once = false
     @State private var timing = false
+    @State private var marking: ChatView.Doc?
     @State private var caption = ""
     @State private var at = 0
     @Environment(\.dismiss) var dismiss
@@ -430,12 +431,31 @@ struct DraftView: View {
                     if let more { Menu { Button { timing = true } label: { Label("Send later", systemImage: "clock") } } label: { face } primaryAction: { more(drafts, words, once, nil) }.accessibilityLabel("Send").accessibilityHint("Hold to send later") } else { Button { send(drafts, words) } label: { face }.accessibilityLabel("Send") }
                 }.padding(10).background(Theme.bar)
             }
+            .fullScreenCover(item: $marking) { d in Markup(url: d.url) { Task { await redraw(d.url) } }.ignoresSafeArea() }
             .sheet(isPresented: $timing) { TimePicker(title: "Send later", button: "Schedule") { more?(drafts, caption.trimmingCharacters(in: .whitespacesAndNewlines), once, $0) } }
             .background(Theme.canvas).navigationTitle("To \(title)").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { for d in drafts { try? FileManager.default.removeItem(at: d.url) }; dismiss() } }
+                if drafts.indices.contains(at), ["image", "video"].contains(drafts[at].kind) { ToolbarItem(placement: .primaryAction) { Button { marking = .init(url: drafts[at].url, title: drafts[at].name) } label: { Image(systemName: "pencil.tip.crop.circle") }.accessibilityLabel(drafts[at].kind == "video" ? "Trim" : "Draw, crop or add text") } }
                 if drafts.count > 1 { ToolbarItem(placement: .primaryAction) { Button { let d = drafts.remove(at: at); at = min(at, drafts.count - 1); try? FileManager.default.removeItem(at: d.url) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove this one") } }
             }
+        }
+    }
+}
+
+extension DraftView {
+    /// Shows a photo or video as it is after editing.
+    private func redraw(_ u: URL) async {
+        guard let i = drafts.firstIndex(where: { $0.url == u }) else { return }
+        if drafts[i].kind == "image" {
+            guard let p = UIImage(contentsOfFile: u.path) else { return }
+            drafts[i].size = p.size
+            drafts[i].thumb = p.preparingThumbnail(of: CGSize(width: 900, height: 900 * p.size.height / max(p.size.width, 1)))
+        } else {
+            let a = AVURLAsset(url: u), g = AVAssetImageGenerator(asset: a)
+            g.appliesPreferredTrackTransform = true
+            if let c = try? await g.image(at: .zero).image { drafts[i].thumb = UIImage(cgImage: c) }
+            if let s = try? await a.load(.duration).seconds { drafts[i].seconds = max(1, Int(s.rounded())) }
         }
     }
 }
@@ -569,6 +589,8 @@ struct Stickers: View {
     @Environment(\.dismiss) var dismiss
     @State private var list: [Message]?
     @State private var photo: PhotosPickerItem?
+    @State private var writing = false
+    @State private var words = ""
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -580,10 +602,12 @@ struct Stickers: View {
             .navigationTitle("Stickers").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button { writing = true } label: { Image(systemName: "textformat") }.accessibilityLabel("Make a sticker from text") }
                 ToolbarItem(placement: .primaryAction) { PhotosPicker(selection: $photo, matching: .images) { Label("Make a sticker", systemImage: "plus") } }
             }
             .onChange(of: photo) { p in Task { if let b = try? await p?.loadTransferable(type: Data.self) { make(b); dismiss() } } }
             .task { list = (try? await app.api?.get("stickers")) ?? [] }
+            .alert("Sticker text", isPresented: $writing) { TextField("A word or two", text: $words); Button("Send") { if let b = TextSticker.draw(words, Style.shared.look.light.accent) { make(b); dismiss() } }; Button("Cancel", role: .cancel) {} }
         }.presentationDetents([.medium, .large])
     }
 }

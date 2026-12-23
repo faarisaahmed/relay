@@ -201,6 +201,33 @@ struct Flow {
         let ok = (try? await app.api?.download("export", ["chat": yard], to: txt)) ?? false
         check("export", ok && (try? String(contentsOf: txt).contains("@all tea?")) ?? false)
 
+        // Several at once, private replies, locked chats.
+        let some = garden.messages.filter { $0.kind == "text" }.prefix(2)
+        some.forEach { garden.pick($0) }
+        check("choose several", garden.picking && garden.picked.count == 2 && garden.rows.filter { $0.picked == true }.count == 2)
+        garden.pick(nil)
+        check("and stop choosing", !garden.picking && garden.rows.allSatisfy { $0.picked == nil })
+        app.carry = garden.messages.first { !$0.mine && $0.kind == "text" }
+        let dm = ChatModel(jid, app)
+        check("reply privately keeps the quote", dm.reply?.chat == yard && app.carry == nil)
+        if let r = dm.reply {
+            let q = SendRequest(chat: jid, text: "about that", quote: Ref(chat: r.chat, id: r.id))
+            app.send(q)
+            check("and sends it", await until { await stored(q.id)?.quote?.id == r.id })
+        }
+        if let c = app.chats[jid] {
+            app.set(c, "lock", 1)
+            check("locked chats leave the list", !app.list.contains { $0.jid == jid } && app.hidden.map(\.jid) == [jid])
+            check("and the search", await until { ((try? await app.api?.get("search", ["q": "about that"]) as [Message]?) ?? [])?.isEmpty ?? false })
+            app.set(app.chats[jid]!, "lock", 0)
+            check("and come back", await until { app.list.contains { $0.jid == jid } && app.hidden.isEmpty })
+        }
+        for s in ["Hi", "A much longer sticker with several words", "Donaudampfschifffahrt"] {
+            let i = TextSticker.draw(s, 0x0F7A5A).flatMap { UIImage(data: $0) }
+            check("text sticker", i?.size == CGSize(width: 512, height: 512), s)
+        }
+        check("marks stay out of previews", Formatter.plain("The *quay path* is _closed_, 2*3*4") == "The quay path is closed, 2*3*4")
+
         let d = Date(), old = d.addingTimeInterval(-7200)
         check("quiet unless the Mac is really gone", MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: false, online: true, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: false, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: true, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: false, seen: d))
         check("home addresses aren't reachable away", MacWatch.anywhere(["https://100.101.2.3:8787"]) && !MacWatch.anywhere(["https://192.168.1.4:8787", "https://mac.local:8787"]) && MacWatch.anywhere(["https://mac.tail1.ts.net"]))
