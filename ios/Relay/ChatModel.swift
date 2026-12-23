@@ -2,16 +2,19 @@ import SwiftUI
 
 /// One line in a chat: a message, a date, or the "unread" marker.
 struct Row: Equatable, Identifiable {
-    enum Kind: Equatable { case message(Message), day(String), unread(Int) }
+    enum Kind: Equatable { case message(Message), album([Message]), day(String), unread(Int) }
     var id: String
     var kind: Kind
     var first = true // first and last of a run by the same person
     var last = true
     var sender: String? // set when the name should be shown
     var group = false
+    var tag: String?
+    var news = false // replies open below
     var names = 0 // changes when contact names do, to redraw
 
-    var message: Message? { if case .message(let m) = kind { return m }; return nil }
+    var message: Message? { if case .message(let m) = kind { return m }; if case .album(let l) = kind { return l.last }; return nil }
+    func holds(_ id: String) -> Bool { if case .album(let l) = kind { return l.contains { $0.id == id } }; return self.id == id }
 }
 
 /// The messages of an open chat, newest first.
@@ -26,6 +29,9 @@ final class ChatModel: ObservableObject {
     @Published var reply: Message?
     @Published var editing: Message?
     @Published var jump: Jump?
+    @Published private(set) var pinVersion = 0
+    private(set) var members: [Member] = []
+    private var tags: [String: String] = [:]
     @Published private(set) var missed = 0 // arrived while scrolled up
     struct Jump: Equatable { var id: String; var flash: Bool; var n = UUID() }
 
@@ -43,7 +49,34 @@ final class ChatModel: ObservableObject {
         if let c = app.chats[jid], c.unreadCount > 0 { marker = (c.readTs ?? 0, c.unreadCount) }
         app.watch(self)
         Task { await open() }
+        loadMembers()
     }
+
+    var isGroup: Bool { jid.isGroup }
+    var record: Chat? { app.chats[jid.group] }
+    var isAdmin: Bool { members.first { $0.jid == app.me }?.admin ?? false }
+
+    func loadMembers() {
+        guard isGroup, let api = app.api else { return }
+        Task {
+            guard let g: GroupInfo = try? await api.get("group", ["jid": jid.group]) else { return }
+            members = g.members ?? []
+            let t = Dictionary(members.compactMap { m in m.tag.flatMap { $0.isEmpty ? nil : (m.jid, $0) } }) { a, _ in a }
+            if t != tags { tags = t; build() }
+        }
+    }
+
+    /// Replies in place, or in the thread under an announcement.
+    func answer(_ m: Message) {
+        if record?.isNews ?? false, !jid.isThread { app.push(.chat(m.chat + "/" + m.id)) } else if record?.readOnly != true || jid.isThread { editing = nil; reply = m }
+    }
+
+    func album(of m: Message) -> [Message] {
+        for r in rows { if case .album(let l) = r.kind, l.contains(where: { $0.id == m.id }) { return l } }
+        return [m]
+    }
+
+    private func jump(to id: String) { jump = Jump(id: rows.first { $0.holds(id) }?.id ?? id, flash: true) }
 
     private func open() async {
         if let p = await app.cache.page(jid, before: .max, count: 60), !p.isEmpty {
@@ -66,7 +99,7 @@ final class ChatModel: ObservableObject {
 
     func connected() {
         if !loaded { Task { await open() } }
-        if app.chats[jid]?.isChannel ?? false { let j = jid; Task { try? await app.api?.act("channel/open", ["chat": .s(j)]) } } else if !jid.hasSuffix("@g.us") { app.signal("watch", jid) }
+        if app.chats[jid]?.isChannel ?? false { let j = jid; Task { try? await app.api?.act("channel/open", ["chat": .s(j)]) } } else if !isGroup { app.signal("watch", jid) }
     }
 
     private func merge(_ list: [Message]) {
@@ -99,6 +132,7 @@ final class ChatModel: ObservableObject {
         for m in list where m.chat == jid {
             if let i = index[m.id] {
                 guard force || m.seq >= messages[i].seq, messages[i] != m else { continue }
+                if messages[i].pinned != m.pinned { pinVersion += 1 }
                 messages[i] = m
             } else {
                 guard loaded || m.mine, messages.last.map({ m.ts >= $0.ts }) ?? true || atStart else { continue }
@@ -139,7 +173,7 @@ final class ChatModel: ObservableObject {
             guard let p = await app.fetchPage(jid, before: last.ts, count: 80) else { return }
             if !p.isEmpty { return merge(p) }
             // The Mac has nothing older, but the phone might.
-            guard !askedPhone, let api = app.api else { atStart = true; return }
+            guard !askedPhone, !jid.isThread, let api = app.api else { atStart = true; return }
             askedPhone = true
             do {
                 try await api.act("older", ["chat": .s(jid)])
@@ -153,14 +187,14 @@ final class ChatModel: ObservableObject {
 
     /// Shows a message, loading back to it if it's far up.
     func go(to id: String) {
-        if index[id] != nil { jump = Jump(id: id, flash: true); return }
+        if index[id] != nil { jump(to: id); return }
         guard let api = app.api else { return }
         Task {
             do {
                 let p: [Message] = try await api.get("messages", ["chat": jid, "from": id])
                 app.cache.store(jid, p, floor: p.last?.ts ?? 0)
                 merge(p)
-                jump = Jump(id: id, flash: true)
+                jump(to: id)
             } catch { app.toast = error.localizedDescription }
         }
     }
@@ -170,17 +204,27 @@ final class ChatModel: ObservableObject {
     func namesChanged() { build() }
 
     private func build() {
-        let group = jid.hasSuffix("@g.us"), cal = Calendar.current, v = app.namesVersion
+        let group = isGroup, news = !jid.isThread && record?.isNews ?? false, cal = Calendar.current, v = app.namesVersion
         var out: [Row] = []
         out.reserveCapacity(messages.count + 20)
-        for (i, m) in messages.enumerated() {
-            let newer = i > 0 ? messages[i - 1] : nil, older = i + 1 < messages.count ? messages[i + 1] : nil
+        var i = 0
+        while i < messages.count {
+            defer { i += 1 }
+            let m = messages[i], start = i
+            let newer = i > 0 ? messages[i - 1] : nil
             func joins(_ o: Message?) -> Bool {
                 guard let o else { return false }
                 return o.sender == m.sender && o.kind != "system" && m.kind != "system" && abs(o.ts - m.ts) < 300_000 && cal.isDate(o.date, inSameDayAs: m.date)
             }
+            // Four or more photos in a row become a grid.
+            if m.tiles {
+                var j = i
+                while j + 1 < messages.count, messages[j + 1].tiles, joins(messages[j + 1]), marker.map({ (messages[j + 1].ts > $0.after) == (m.ts > $0.after) }) ?? true { j += 1 }
+                if j - i >= 3 { i = j }
+            }
+            let album = i > start ? Array(messages[start...i].reversed()) : [], oldest = messages[i], older = i + 1 < messages.count ? messages[i + 1] : nil
             let first = !joins(older)
-            out.append(Row(id: m.id, kind: .message(m), first: first, last: !joins(newer), sender: group && first && !m.mine && m.kind != "system" ? app.name(m.sender) : nil, group: group, names: group || m.mentions != nil ? v : 0))
+            out.append(Row(id: oldest.id, kind: album.isEmpty ? .message(m) : .album(album), first: first, last: !joins(newer), sender: group && first && !m.mine && m.kind != "system" ? app.name(m.sender) : nil, group: group, tag: tags[m.sender], news: news, names: group || m.mentions != nil ? v : 0))
             if let k = marker, !m.mine, m.ts > k.after, older.map({ $0.ts <= k.after }) ?? true { out.append(Row(id: "unread", kind: .unread(k.count))) }
             if older.map({ !cal.isDate($0.date, inSameDayAs: m.date) }) ?? true {
                 let day = cal.startOfDay(for: m.date)

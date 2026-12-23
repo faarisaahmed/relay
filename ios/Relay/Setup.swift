@@ -116,7 +116,7 @@ struct SettingsView: View {
     @State private var ask: String?
     var body: some View {
         Form { Group {
-            Section { HStack(spacing: 14) { Avatar(jid: app.me, size: 58); VStack(alignment: .leading) { Text(app.state?.name ?? "WhatsApp").font(.title3.weight(.semibold)); Text(app.me.isEmpty ? "Not linked" : AppModel.phone(String(app.me.prefix { $0 != "@" }))).foregroundStyle(Theme.faint) } } }
+            Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { Avatar(jid: app.me, size: 58); VStack(alignment: .leading) { Text(app.state?.name ?? "WhatsApp").font(.title3.weight(.semibold)); Text(app.me.isEmpty ? "Not linked" : AppModel.phone(String(app.me.prefix { $0 != "@" }))).foregroundStyle(Theme.faint) } } }.disabled(app.me.isEmpty) }
             Section("Customize") {
                 NavigationLink { LookView() } label: { Label("Look", systemImage: "paintbrush") }
                 NavigationLink { ListSettings() } label: { Label("Chat list", systemImage: "list.bullet") }
@@ -124,11 +124,12 @@ struct SettingsView: View {
                 NavigationLink { PrivacySettings() } label: { Label("Privacy", systemImage: "lock") }
             }
             Section("Connection") {
-                LabeledContent("Mac", value: app.connection == .online ? "Connected" : app.connection == .connecting ? "Connecting…" : "Can't reach it")
+                NavigationLink { MacView() } label: { LabeledContent("Your Mac", value: app.connection == .online ? "Connected" : app.connection == .connecting ? "Connecting…" : "Can't reach it") }
+                NavigationLink("Scheduled messages") { LaterView() }
                 LabeledContent("WhatsApp", value: ["connected": "Connected", "connecting": "Connecting…", "unlinked": "Not linked", "banned": "Restricted", "outdated": "Update needed"][app.state?.wa ?? ""] ?? "Unknown")
                 if let d = app.state?.detail, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Theme.faint) }
                 if !app.isLinked { NavigationLink("Link WhatsApp") { LinkView() } }
-                Text("Open WhatsApp on your phone at least every 14 days, or it signs your Mac out.").font(.footnote).foregroundStyle(Theme.faint)
+                Text("Open WhatsApp on your phone now and then. WhatsApp signs linked devices out when the main phone hasn't been used for a while, 30 days according to its help pages.").font(.footnote).foregroundStyle(Theme.faint)
             }
             Section("Notifications") {
                 if app.state?.push ?? false { Button("Open notification settings") { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(u) } } } else { Text("Alerts only show while Relay is open. To get them all the time, add a push key on the Mac (see the README).").font(.footnote).foregroundStyle(Theme.faint) }

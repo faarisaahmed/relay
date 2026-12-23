@@ -19,6 +19,7 @@ struct RelayApp: App {
                 .task { await Preview.run(app) }
                 #endif
                 .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
+                .sheet(item: $app.invitation) { InviteSheet(ref: $0).environmentObject(app) }
                 .overlay { CallCover().environmentObject(app) }
                 .overlay(alignment: .top) { Toast(text: $app.toast) }
         }
@@ -29,6 +30,7 @@ struct RelayApp: App {
                 if lock { locked = true }
                 if Calls.shared.call == nil { app.stop() } // so the Mac knows to send notifications
                 app.cache.flush()
+                MacWatch.plan()
                 style.save()
             default: break
             }
@@ -50,6 +52,7 @@ struct Root: View {
                 }
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0).badge(app.list.filter { $0.hasUnread && !$0.isMuted }.count)
                 if Style.shared.prefs.statusTab { NavigationStack(path: $app.updates) { UpdatesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Updates", systemImage: "circle.dashed") }.tag(1) }
+                if Style.shared.prefs.communityTab { NavigationStack(path: $app.places) { CommunitiesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Communities", systemImage: "person.3") }.tag(3).badge(app.communities.flatMap { app.groups(in: $0.jid) }.filter { $0.isNews && $0.hasUnread && !$0.isMuted }.count) }
                 NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
                 }.toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
             }
@@ -75,6 +78,8 @@ struct Page: View {
         case .archived: Archived()
         case .starred: Starred()
         case .gallery(let j): Gallery(jid: j)
+        case .community(let j): CommunityPage(jid: j)
+        case .catchup: CatchUpView()
         }
     }
 }
@@ -113,6 +118,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         Calls.shared.listen()
+        MacWatch.register()
         let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])
@@ -157,7 +163,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             let bg = Background("read")
             try? await app.api?.act("read", ["chat": .s(chat), "quiet": .b(Style.shared.prefs.hideRead)])
             bg.end()
-        default: app.show(chat: chat)
+        default: app.show(chat: chat.group, message: r.notification.request.content.userInfo["remind"] != nil ? r.notification.request.content.userInfo["id"] as? String : nil)
         }
     }
 }

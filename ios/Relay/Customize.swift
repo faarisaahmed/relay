@@ -371,14 +371,29 @@ struct ChattingSettings: View {
                 Toggle("Sticker button", isOn: $style.prefs.stickerButton)
                 Toggle("Camera button", isOn: $style.prefs.cameraButton)
             }
+            Section { NavigationLink { SnippetsView() } label: { LabeledContent("Quick replies", value: "\(style.prefs.snippets.count)") } } footer: { Text("Type / in a chat to use one.") }
             Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
             Section("Tabs") {
                 Toggle("Show Updates", isOn: $style.prefs.statusTab)
-                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) } }
+                Toggle("Show Communities", isOn: $style.prefs.communityTab)
+                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) }; if style.prefs.communityTab { Text("Communities").tag(3) } }
             }
         }.listRowBackground(Theme.theirs) }.themed()
         .navigationTitle("Chatting").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
         .sheet(item: $slot) { s in EmojiPicker(title: "Choose") { e in if s.id < 0 { style.prefs.doubleTap = e } else { style.prefs.quick[s.id] = e } } }
+    }
+}
+
+struct SnippetsView: View {
+    @ObservedObject private var style = Style.shared
+    var body: some View {
+        Form { Group {
+            ForEach($style.prefs.snippets) { $s in
+                VStack(alignment: .leading, spacing: 6) { HStack(spacing: 2) { Text("/").foregroundStyle(Theme.accent); TextField("name", text: $s.key).textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.weight(.semibold)) }; TextField("Text to insert", text: $s.text, axis: .vertical) }
+            }.onDelete { style.prefs.snippets.remove(atOffsets: $0) }
+            Button("New quick reply") { style.prefs.snippets.append(Snippet(key: "", text: "")) }
+        }.listRowBackground(Theme.theirs) }.themed().navigationTitle("Quick replies").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
+            .onDisappear { style.prefs.snippets.removeAll { $0.text.isEmpty } }
     }
 }
 

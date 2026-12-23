@@ -371,12 +371,13 @@ type Health struct {
 	Push      bool  `json:"push"`
 	Since     int64 `json:"since"` // when the bridge started
 	Later     int   `json:"later"`
+	WA        string `json:"wa"`
 }
 
 var started = nowMS()
 
 func (a *App) Health(ctx context.Context) *Health {
-	h := &Health{Free: freeSpace(a.dir), Tailscale: tailscale(), Battery: battery(ctx), Push: a.push != nil, Since: started}
+	h := &Health{Free: freeSpace(a.dir), Tailscale: tailscale(), Battery: battery(ctx), Push: a.push != nil, Since: started, WA: a.State().WA}
 	if l := a.backups(); len(l) > 0 {
 		if st, err := os.Stat(l[0]); err == nil {
 			h.Backup = st.ModTime().UnixMilli()

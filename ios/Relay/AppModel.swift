@@ -17,6 +17,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var list: [Chat] = []       // main list, pinned first
     @Published private(set) var archived: [Chat] = []
     @Published private(set) var channels: [Chat] = []
+    @Published private(set) var communities: [Chat] = []
+    @Published private(set) var laterVersion = 0 // changes when a scheduled message does
+    @Published private(set) var groupVersion = 0 // changes when a group does
     @Published private(set) var statusVersion = 0 // changes when a status does
     @Published private(set) var typing: [String: Typing] = [:]
     @Published private(set) var presence: [String: Presence] = [:]
@@ -24,8 +27,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var namesVersion = 0
     @Published var path: [Route] = []
     @Published var updates: [Route] = [] // the same, for the Updates tab
+    @Published var places: [Route] = [] // and for Communities
     @Published var tab = 0
     @Published var toast: String?
+    @Published var invitation: InviteRef?
     var jumpTo: String? // message to show when the next chat opens
 
     private(set) var chats: [String: Chat] = [:]
@@ -58,7 +63,8 @@ final class AppModel: ObservableObject {
         (seq, epoch) = (s.seq, s.epoch)
         rebuild()
         let first = Style.shared.prefs
-        tab = first.startTab == 1 && !first.statusTab ? 0 : first.startTab
+        tab = first.startTab == 1 && !first.statusTab || first.startTab == 3 && !first.communityTab ? 0 : first.startTab
+        try? FileManager.default.removeItem(at: Files.once) // view-once media never outlives the app
         if let p = Pairing.load() { api = API(p); paired = true }
     }
 
@@ -88,7 +94,7 @@ final class AppModel: ObservableObject {
         cache.wipe()
         files.clear()
         Style.shared.forgetChats()
-        chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; uploads = [:]
+        chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; updates = []; places = []; uploads = [:]
         UserDefaults.standard.removeObject(forKey: "state")
         rebuild()
     }
@@ -175,6 +181,10 @@ final class AppModel: ObservableObject {
             for w in open.values { w.chat?.connected() }
             registerForPush()
             Calls.shared.register()
+            MacWatch.seen()
+            laterVersion += 1
+        case "later": laterVersion += 1
+        case "group": groupVersion += 1
         case "state":
             if let s = try? JSONDecoder().decode(ServerState.self, from: d) {
                 state = s
@@ -236,8 +246,9 @@ final class AppModel: ObservableObject {
             let (a, b) = ($0.pinned ?? 0, $1.pinned ?? 0)
             return a != b ? a > b : ($0.ts, $0.jid) > ($1.ts, $1.jid)
         }
-        list = all.filter { !$0.isArchived && !$0.isChannel }
-        archived = all.filter { $0.isArchived && !$0.isChannel }
+        list = all.filter { !$0.isArchived && !$0.isChannel && !$0.isCommunity }
+        archived = all.filter { $0.isArchived && !$0.isChannel && !$0.isCommunity }
+        communities = all.filter(\.isCommunity).sorted { ($0.name ?? "").localizedCaseInsensitiveCompare($1.name ?? "") == .orderedAscending }
         channels = all.filter(\.isChannel)
         UNUserNotificationCenter.current().setBadgeCount(list.reduce(0) { $0 + ($1.isMuted ? 0 : $1.unreadCount) }) { _ in }
     }
@@ -264,7 +275,16 @@ final class AppModel: ObservableObject {
         namesVersion += 1
     }
 
-    func title(_ jid: String) -> String { jid == me && !jid.isEmpty ? "Message yourself" : name(jid) }
+    func title(_ jid: String) -> String {
+        if jid.isThread { return "Replies" }
+        if jid == me, !jid.isEmpty { return "Message yourself" }
+        return chats[jid]?.isNews ?? false ? name(jid) + " · Announcements" : name(jid)
+    }
+
+    /// A community's groups you're in, announcements first.
+    func groups(in community: String) -> [Chat] {
+        chats.values.filter { $0.parent == community }.sorted { ($0.isNews ? 1 : 0, $0.ts, $0.jid) > ($1.isNews ? 1 : 0, $1.ts, $1.jid) }
+    }
 
     static func phone(_ digits: String) -> String {
         guard digits.count > 6 else { return "+" + digits }
@@ -367,11 +387,12 @@ final class AppModel: ObservableObject {
     /// Shows the message at once and hands it to the outbox, which survives
     /// losing signal or closing the app.
     func send(_ q: SendRequest, preview: Message? = nil, file: URL? = nil) {
+        if q.at != nil { return schedule(q, file: file) }
         var m = preview ?? Message(id: q.id, chat: q.chat, sender: me, ts: 0, kind: "text", status: Status.pending, seq: 0)
         m.id = q.id; m.chat = q.chat; m.sender = me; m.fromMe = true; m.status = Status.pending
         m.ts = max(Int64(Date().timeIntervalSince1970 * 1000), (chats[q.chat]?.last?.ts ?? 0) + 1)
-        m.text = q.text; m.mentions = q.mentions
-        if let file { files.share(file, with: m) }
+        m.text = q.text; m.mentions = q.mentions; m.everyone = q.everyone; m.viewOnce = q.once
+        if let file, !m.once { files.share(file, with: m) }
         cache.queue(.init(req: q, file: file?.lastPathComponent))
         place(m)
         dispatch(.init(req: q, file: file?.lastPathComponent))
@@ -381,9 +402,10 @@ final class AppModel: ObservableObject {
     private func place(_ m: Message) {
         cache.save(m)
         if m.chat == statusChat { statusVersion += 1; return }
+        if m.chat.isThread { for w in open.values { w.chat?.changed([m], removed: []) }; return }
         var c = chats[m.chat] ?? Chat(jid: m.chat, group: m.chat.hasSuffix("@g.us"), ts: m.ts, seq: 0)
         c.ts = max(c.ts, m.ts)
-        c.last = Last(id: m.id, sender: m.sender, fromMe: true, kind: m.kind, text: m.poll?.name ?? m.text, file: m.media?.file, status: m.status, ts: m.ts)
+        c.last = Last(id: m.id, sender: m.sender, fromMe: true, kind: m.kind, text: m.poll?.name ?? m.event?.name ?? m.text, file: m.media?.file, status: m.status, ts: m.ts)
         chats[m.chat] = c
         rebuild()
         for w in open.values { w.chat?.changed([m], removed: []) }
@@ -482,7 +504,7 @@ final class AppModel: ObservableObject {
             guard m.body.contains("Missed ") else { return }
         }
         guard !m.mine, m.kind != "system" || call, m.chat != statusChat, m.chat != visibleChat, !m.isRevoked, m.edited != true,
-              let c = chats[m.chat], !c.isMuted, !c.isArchived, c.last?.id == m.id, abs(m.date.timeIntervalSinceNow) < (call ? 150 : 60), announced.insert(m.id).inserted else { return }
+              let c = chats[m.chat], !c.isMuted || m.everyone ?? false || (m.mentions ?? []).contains(me) || m.quote?.sender == me, !c.isArchived, c.last?.id == m.id, abs(m.date.timeIntervalSinceNow) < (call ? 150 : 60), announced.insert(m.id).inserted else { return }
         let n = UNMutableNotificationContent()
         n.title = title(m.chat)
         let text = summary(m)
@@ -497,7 +519,7 @@ final class AppModel: ObservableObject {
     private var announced: Set<String> = []
 
     func summary(_ m: Message) -> String {
-        describe(kind: m.kind, text: m.kind == "system" ? systemText(m.body) : m.poll?.name ?? readable(m.body, m.mentions), file: m.media?.file, revoked: m.isRevoked)
+        describe(kind: m.kind, text: m.kind == "system" ? systemText(m.body) : m.poll?.name ?? m.event?.name ?? m.invite?.name ?? (m.once ? "View-once " + (m.kind == "image" ? "photo" : m.kind == "voice" ? "voice message" : m.kind == "video" ? "video" : "message") : readable(m.body, m.mentions)), file: m.media?.file, revoked: m.isRevoked)
     }
 
     private func registerForPush() {
@@ -507,7 +529,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func show(chat: String) {
+    /// Hands a message to the Mac to send at its time.
+    func schedule(_ q: SendRequest, file: URL? = nil, failed: @escaping () -> Void = {}) {
+        guard let api else { return failed() }
+        Task {
+            do {
+                let l: Later = file == nil ? try await api.post("send", q) : try await api.upload(q, file: file!) { _ in }
+                if let file { try? FileManager.default.removeItem(at: file) }
+                toast = "Your Mac will send this " + Clock.full(l.date)
+                laterVersion += 1
+            } catch { toast = error.localizedDescription; failed() }
+        }
+    }
+
+    func show(chat: String, message: String? = nil) {
+        jumpTo = message
         if chats[chat]?.isChannel ?? false { tab = 1; updates = [.chat(chat)]; return }
         tab = 0
         path = [.chat(chat)]
@@ -528,6 +564,8 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
     case "location": label = "📍 Location"
     case "contact": label = "👤 Contact"
     case "poll": label = "📊 " + text
+    case "event": label = "📅 " + text
+    case "invite": label = "✉️ Invitation to " + text
     case "unsupported": label = text.isEmpty ? "Unsupported message" : text
     default: label = text
     }
@@ -536,7 +574,7 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
 
 extension AppModel {
     /// Opens a page on whichever tab is showing.
-    func push(_ r: Route) { if tab == 1 { updates.append(r) } else { path.append(r) } }
+    func push(_ r: Route) { if tab == 1 { updates.append(r) } else if tab == 3 { places.append(r) } else { if tab != 0 { tab = 0 }; path.append(r) } }
 
     /// Sends prepared photos and videos, the caption on the first.
     func send(_ drafts: [Draft], caption: String, to chat: String) {
@@ -551,7 +589,7 @@ extension AppModel {
     }
 }
 
-enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String) }
+enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup }
 
 /// Resumes a continuation exactly once.
 final class Once<T> {

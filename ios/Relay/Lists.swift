@@ -74,6 +74,7 @@ struct ChatList: View {
         .navigationTitle("Chats")
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { Button { app.push(.starred) } label: { Image(systemName: "star") }.accessibilityLabel("Starred messages") }
+            ToolbarItem(placement: .navigationBarLeading) { Button { app.push(.catchup) } label: { Image(systemName: "checklist") }.accessibilityLabel("Catch up") }
             ToolbarItem(placement: .primaryAction) { Button { composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat") }
         }
         .sheet(isPresented: $composing) { NewChat().environmentObject(app) }
@@ -123,7 +124,7 @@ struct ChatLink: View {
     @Binding var deleting: Chat?
     @EnvironmentObject var app: AppModel
     var body: some View {
-        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: app.title(c.jid), line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
+        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: app.title(c.jid), parent: c.isNews ? nil : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
             .buttonStyle(.plain).listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .listRowBackground(c.isPinned ? Theme.chip.opacity(0.35) : Color.clear)
             .listRowSeparator(Style.shared.look.dividers ? .automatic : .hidden)
@@ -193,6 +194,7 @@ struct MuteMenu: View {
 struct ChatRow: View, Equatable {
     let c: Chat
     let title: String
+    var parent: String?
     let line: String
     let typing: Bool
     @MainActor private var lines: Int { Style.shared.look.listLines }
@@ -202,6 +204,7 @@ struct ChatRow: View, Equatable {
         HStack(spacing: 13) {
             Avatar(jid: c.jid, size: Style.shared.look.listAvatar)
             VStack(alignment: .leading, spacing: 3) {
+                if let parent { Text(parent).font(.caption).foregroundStyle(Theme.faint).lineLimit(1).padding(.bottom, -2) }
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).font(.body.weight(.semibold)).lineLimit(1)
                     Spacer()
@@ -210,7 +213,7 @@ struct ChatRow: View, Equatable {
                 HStack(alignment: .top, spacing: 4) {
                     if lines == 0 && !typing { Spacer() } else {
                     if !typing && draft { Text("Draft:").font(.subheadline).foregroundStyle(.red) } else if !typing, let l = c.last, l.fromMe ?? false, l.kind != "system" { Ticks(status: l.status).font(.caption).foregroundStyle(Theme.faint).padding(.top, 4) }
-                    Text(line).font(.subheadline).foregroundStyle(typing ? Theme.accent : Theme.faint).lineLimit(max(1, Style.shared.look.listLines)).frame(maxWidth: .infinity, minHeight: Style.shared.look.listLines == 2 ? 38 : 0, alignment: .topLeading)
+                    Text(line).font(.subheadline).foregroundStyle(typing ? Theme.accent : Theme.faint).lineLimit(max(1, Style.shared.look.listLines)).frame(maxWidth: .infinity, minHeight: Style.shared.look.listLines == 2 && parent == nil ? 38 : 0, alignment: .topLeading)
                     }
                     HStack(spacing: 5) {
                         if c.isMuted { Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(Theme.faint).accessibilityLabel("Muted") }
@@ -278,9 +281,11 @@ struct NewChat: View {
     }
 }
 
-struct GroupRequest: Encodable { var jid: String?; var action: String; var name: String?; var members: [String]?; var on: Bool? }
+struct GroupRequest: Encodable { var jid: String?; var action: String; var name: String?; var members: [String]?; var on: Bool?; var parent: String? }
 
 struct NewGroup: View {
+    var parent: String?
+    var start: [String] = []
     let done: () -> Void
     @EnvironmentObject var app: AppModel
     @State private var picked: [String] = []
@@ -288,7 +293,7 @@ struct NewGroup: View {
     @State private var naming = false
     @State private var busy = false
     var body: some View {
-        PeoplePicker(picked: $picked).navigationTitle(picked.isEmpty ? "Add people" : "\(picked.count) selected").navigationBarTitleDisplayMode(.inline)
+        PeoplePicker(picked: $picked).onAppear { if picked.isEmpty { picked = start } }.navigationTitle(picked.isEmpty ? "Add people" : "\(picked.count) selected").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button("Next") { naming = true }.disabled(picked.isEmpty) } } }
             .alert("Name the group", isPresented: $naming) { TextField("Group name", text: $name); Button("Create", action: create); Button("Cancel", role: .cancel) {} }
     }
@@ -297,7 +302,7 @@ struct NewGroup: View {
         busy = true
         Task {
             defer { busy = false }
-            do { let c: Chat = try await api.post("group", GroupRequest(action: "create", name: name, members: picked)); done(); app.show(chat: c.jid) } catch { app.toast = error.localizedDescription }
+            do { let c: Chat = try await api.post("group", GroupRequest(action: "create", name: name, members: picked, parent: parent)); done(); app.show(chat: c.jid) } catch { app.toast = error.localizedDescription }
         }
     }
 }

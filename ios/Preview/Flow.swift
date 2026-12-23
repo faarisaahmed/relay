@@ -87,6 +87,127 @@ struct Flow {
         check("nothing left in the outbox", app.cache.queued().isEmpty, "\(app.cache.queued().count)")
     }
 
+    /// Communities, groups, and the extras, all through the app's own code.
+    func groups() async {
+        let town = "120363000000000010@g.us", news = "120363000000000011@g.us", yard = "120363000000000012@g.us", now = Int64(Date().timeIntervalSince1970 * 1000)
+        func get(_ chat: String, _ id: String) async -> Message? { let l: [Message]? = try? await app.api?.get("messages", ["chat": chat]); return l?.first { $0.id == id } }
+        check("community has its own place", app.communities.map(\.jid) == [town] && !app.list.contains { $0.isCommunity } && app.groups(in: town).first?.jid == news)
+        let c: CommunityInfo? = try? await app.api?.get("community", ["jid": town])
+        check("community lists groups to join", c?.admin == true && (c?.groups ?? []).contains { $0.joined != true }, "\(c?.groups?.count ?? 0) groups")
+        if let g = c?.groups?.first(where: { $0.joined != true }) {
+            app.run { let _: API.OK = try await $0.post("group", GroupRequest(jid: g.jid, action: "enter", parent: town)) }
+            check("joining a community group", await until { app.chats[g.jid]?.parent == town })
+        }
+
+        let hall = ChatModel(news, app)
+        _ = await until { hall.loaded }
+        let root = hall.messages.first { ($0.replies ?? 0) > 0 }
+        check("announcements show replies", root != nil && hall.rows.contains { $0.news })
+        if let root {
+            let t = news + "/" + root.id, thread = ChatModel(t, app)
+            _ = await until { thread.loaded }
+            let had = thread.messages.count, q = SendRequest(chat: t, text: "thread reply")
+            app.send(q)
+            check("reply lands in the thread", await until { thread.message(q.id)?.status ?? 0 >= 1 && hall.message(root.id)?.replies == had + 1 }, "\(had) before")
+            check("and nowhere else", app.chats[t] == nil && hall.message(q.id) == nil && !app.list.contains { $0.jid.isThread })
+        }
+
+        let garden = ChatModel(yard, app)
+        _ = await until { garden.loaded && !garden.members.isEmpty }
+        check("tags beside names", await until { garden.rows.contains { $0.tag == "Treasurer" } })
+        if let m = garden.messages.first(where: { $0.kind == "text" && !$0.isPinned }) {
+            let v = garden.pinVersion
+            app.pin(m, days: 1)
+            check("pin", await until { garden.message(m.id)?.isPinned ?? false && garden.pinVersion > v })
+            let pins: [Message]? = try? await app.api?.get("pins", ["chat": yard])
+            check("pins are listed", pins?.contains { $0.id == m.id } ?? false, "\(pins?.count ?? 0)")
+            app.pin(m, days: 0)
+            check("unpin", await until { garden.message(m.id)?.isPinned == false })
+        }
+        if let e = garden.messages.first(where: { $0.event != nil }) {
+            app.rsvp(e, "going")
+            check("say you're going", await until { garden.message(e.id)?.event?.going?.contains(app.me) ?? false })
+            app.rsvp(e, "no")
+            check("change your mind", await until { garden.message(e.id)?.event?.no?.contains(app.me) ?? false && garden.message(e.id)?.event?.going?.contains(app.me) == false })
+        }
+        let party = SendRequest(chat: yard, event: Event(name: "flow party", start: now + 86_400_000))
+        app.send(party)
+        _ = await until { garden.message(party.id)?.status ?? 0 >= 1 }
+        try? await app.api?.act("event/cancel", ["chat": .s(yard), "id": .s(party.id)])
+        check("make and cancel an event", await until { garden.message(party.id)?.event?.canceled ?? false })
+        let all = SendRequest(chat: yard, text: "@all tea?", everyone: true)
+        app.send(all)
+        check("@all", await until { await get(yard, all.id)?.everyone ?? false })
+        let poll = SendRequest(chat: yard, poll: Poll(name: "p", multi: false, options: [.init(name: "a"), .init(name: "b")], end: now + 3_600_000, hide: true))
+        app.send(poll)
+        check("private poll that closes", await until { let p = await get(yard, poll.id)?.poll; return p?.hide == true && p?.end == now + 3_600_000 && p?.ended == false })
+        let g: GroupInfo? = try? await app.api?.post("group", GroupRequest(jid: yard, action: "tag", name: "Shed keeper"))
+        check("your own tag", g?.members?.first { $0.jid == app.me }?.tag == "Shed keeper")
+        let ask: [JoinRequest]? = try? await app.api?.post("group", GroupRequest(jid: yard, action: "requests"))
+        let left: [JoinRequest]? = try? await app.api?.post("group", GroupRequest(jid: yard, action: "approve", members: ask?.map(\.jid)))
+        check("let someone in", ask?.count == 1 && left?.isEmpty ?? false)
+        let i: Invitation? = try? await app.api?.get("invite", ["code": "https://chat.whatsapp.com/x"])
+        check("look at an invitation first", i?.people == 23)
+
+        // Four photos in a row become one grid, and stay reachable one by one.
+        let pics = ChatModel("15550100004@s.whatsapp.net", app)
+        _ = await until { pics.loaded }
+        var ids: [String] = []
+        for _ in 0..<4 {
+            let u = app.files.newOutgoing("jpg"), q = SendRequest(chat: pics.jid, kind: "image", name: "a.jpg", mime: "image/jpeg")
+            try? UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { c in UIColor.systemPink.setFill(); c.fill(CGRect(x: 0, y: 0, width: 400, height: 300)) }.jpegData(compressionQuality: 0.8)?.write(to: u)
+            var m = Message(id: q.id, chat: pics.jid, sender: app.me, ts: 0, kind: "image", status: 0, seq: 0)
+            m.media = Media(mime: "image/jpeg", w: 400, h: 300)
+            app.send(q, preview: m, file: u)
+            ids.append(q.id)
+        }
+        check("photos form a grid", await until(20) { ids.allSatisfy { (pics.message($0)?.status ?? 0) >= 1 } && pics.rows.contains { if case .album(let l) = $0.kind { return l.map(\.id) == ids }; return false } })
+        pics.go(to: ids[2])
+        check("jumping to a photo finds its grid", pics.jump.map { j in pics.rows.contains { $0.id == j.id } } ?? false)
+
+        // View-once, both ways.
+        let once = ChatModel("15550100008@s.whatsapp.net", app)
+        _ = await until { once.loaded }
+        if let m = once.messages.first(where: { $0.once }) {
+            let u = try? await app.files.takeOnce(m, app.api)
+            check("view-once opens", u.flatMap { UIImage(contentsOfFile: $0.path) } != nil && !app.files.has(m))
+            try? await app.api?.act("opened", ["chat": .s(m.chat), "id": .s(m.id)])
+            check("and is then gone", await until { once.message(m.id)?.opened ?? false })
+            check("for good", (try? await app.files.takeOnce(m, app.api)) == nil)
+        } else { check("view-once message", false) }
+        let u = app.files.newOutgoing("jpg"), q = SendRequest(chat: once.jid, kind: "image", name: "a.jpg", mime: "image/jpeg", once: true)
+        try? UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { _ in }.jpegData(compressionQuality: 0.8)?.write(to: u)
+        app.send(q, preview: Message(id: q.id, chat: once.jid, sender: app.me, ts: 0, kind: "image", status: 0, seq: 0), file: u)
+        check("sending view-once keeps no copy", await until(20) { once.message(q.id)?.status ?? 0 >= 1 && once.message(q.id)?.once == true && !app.files.has(once.message(q.id)!) && !FileManager.default.fileExists(atPath: u.path) })
+
+        // Sent by the Mac at its time, and cancelable until then.
+        let soon = SendRequest(chat: jid, text: "flow later", at: Int64(Date().timeIntervalSince1970 * 1000) + 2500), never = SendRequest(chat: jid, text: "flow never", at: now + 3_600_000)
+        app.send(soon); app.send(never)
+        check("scheduled messages wait", await until { ((try? await app.api?.get("later", ["chat": jid]) as [Later]?) ?? [])?.count == 2 } && app.cache.queued().isEmpty)
+        try? await app.api?.act("later", ["id": .s(never.id), "action": "cancel"])
+        check("sent at their time", await until(12) { await stored(soon.id)?.status ?? 0 >= 1 })
+        let rest: [Later]? = try? await app.api?.get("later")
+        let nothing = await stored(never.id) == nil
+        check("canceled ones aren't", rest?.isEmpty ?? false && nothing)
+
+        let cu: CatchUp? = try? await app.api?.get("catchup")
+        check("catching up", (cu?.news.count ?? 0) > 0 && (cu?.forYou.count ?? 0) > 0 && (cu?.polls.count ?? 0) > 0, "\(cu?.forYou.count ?? -1) for you, \(cu?.waiting.count ?? -1) waiting")
+        let h: Health? = try? await app.api?.get("health")
+        check("the Mac's own report", h?.wa == "connected" && h?.free ?? 0 > 0, "battery \(h?.battery ?? 0)")
+        await app.setPhoto(yard, UIGraphicsImageRenderer(size: CGSize(width: 800, height: 500)).image { c in UIColor.systemGreen.setFill(); c.fill(CGRect(x: 0, y: 0, width: 800, height: 500)) }.jpegData(compressionQuality: 0.8))
+        let face = await app.files.avatar(yard, version: app.chats[yard]?.avatar, full: true, app.api)
+        check("group photo", face.map { $0.size.width == $0.size.height } ?? false, "\(face?.size ?? .zero)")
+        let txt = FileManager.default.temporaryDirectory.appendingPathComponent("flow.txt")
+        let ok = (try? await app.api?.download("export", ["chat": yard], to: txt)) ?? false
+        check("export", ok && (try? String(contentsOf: txt).contains("@all tea?")) ?? false)
+
+        let d = Date(), old = d.addingTimeInterval(-7200)
+        check("quiet unless the Mac is really gone", MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: false, online: true, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: false, warned: false, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: true, seen: old) && !MacWatch.shouldWarn(on: true, anywhere: true, online: true, warned: false, seen: d))
+        check("home addresses aren't reachable away", MacWatch.anywhere(["https://100.101.2.3:8787"]) && !MacWatch.anywhere(["https://192.168.1.4:8787", "https://mac.local:8787"]) && MacWatch.anywhere(["https://mac.tail1.ts.net"]))
+        check("suggested times are ahead", TimePicker.ideas().allSatisfy { $0.1 > d } && TimePicker.ideas().count >= 3)
+        check("nothing left waiting", await until { app.cache.queued().isEmpty })
+    }
+
     /// Settings, themes and the choices that change how chats behave.
     func custom() async {
         let style = Style.shared

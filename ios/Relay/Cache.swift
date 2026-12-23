@@ -97,6 +97,7 @@ final class Cache {
                         run("DELETE FROM messages WHERE chat=?", [.t(r.chat)])
                         run("DELETE FROM floors WHERE chat=?", [.t(r.chat)])
                         run("DELETE FROM chats WHERE jid=?", [.t(r.chat)])
+                        for t in ["messages", "floors"] { run("DELETE FROM \(t) WHERE chat>? AND chat<?", [.t(r.chat + "/"), .t(r.chat + "0")]) } // replies
                     }
                 }
                 for c in d.chats ?? [] { if let b = try? enc.encode(c) { run("INSERT OR REPLACE INTO chats(jid,doc) VALUES(?,?)", [.t(c.jid), .d(b)]) } }

@@ -251,6 +251,12 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 		m := cli.BuildPollCreation(q.Poll.Name, names, pick(q.Poll.Multi, 0, 1))
 		if p := pollOf(m); p != nil {
 			p.ContextInfo = ci
+			if q.Poll.End > nowMS() {
+				p.EndTime = proto.Int64(q.Poll.End / 1000)
+			}
+			if q.Poll.Hide {
+				p.HideParticipantName = proto.Bool(true)
+			}
 		}
 		return m, nil
 	case q.Event != nil:

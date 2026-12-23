@@ -145,12 +145,17 @@ final class API: NSObject, URLSessionDelegate {
         return try decode(d, h)
     }
 
+    func photo(_ jid: String, _ b: Data) async throws {
+        let (d, h) = try await perform("photo", ["jid": jid], { try await self.session.upload(for: $0, from: b) }) { $0.httpMethod = "POST"; $0.timeoutInterval = 90 }
+        let _: OK = try decode(d, h)
+    }
+
     struct OK: Codable { var ok: Bool? }
 
     /// Fire an action and only care whether it worked.
     func act(_ path: String, _ body: [String: JSON]) async throws { let _: OK = try await post(path, body) }
 
-    func upload(_ q: SendRequest, file: URL, progress: @escaping (Double) -> Void) async throws -> Message {
+    func upload<T: Decodable>(_ q: SendRequest, file: URL, progress: @escaping (Double) -> Void) async throws -> T {
         let m = try JSONEncoder().encode(q).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let watch = Progress(progress)
         let (d, h) = try await perform("upload", ["m": m], { try await self.session.upload(for: $0, fromFile: file, delegate: watch) }) {

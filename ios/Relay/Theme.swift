@@ -98,6 +98,7 @@ enum Clock {
         let c = Calendar.current
         if c.isDateInToday(d) { return "Today" }
         if c.isDateInYesterday(d) { return "Yesterday" }
+        if c.isDateInTomorrow(d) { return "Tomorrow" }
         return recent(d) ? weekday.string(from: d) : long.string(from: d)
     }
 
@@ -110,7 +111,7 @@ enum Clock {
 
     static func full(_ d: Date) -> String { "\(day(d)) at \(time(d))" }
 
-    private static func recent(_ d: Date) -> Bool { d.timeIntervalSinceNow > -6 * 86400 }
+    private static func recent(_ d: Date) -> Bool { abs(d.timeIntervalSinceNow) < 6 * 86400 }
 
     static func length(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
 }

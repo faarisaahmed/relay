@@ -101,6 +101,9 @@ struct Folder: Codable, Equatable, Identifiable {
     var chats: [String] = []
 }
 
+/// Text you send often, typed as "/" and its short name.
+struct Snippet: Codable, Equatable, Identifiable { var id = UUID().uuidString; var key: String; var text: String }
+
 /// How the app behaves, and choices that belong to this phone only.
 struct Prefs: Codable, Equatable {
     var mode = "auto"               // auto, light, dark
@@ -115,6 +118,10 @@ struct Prefs: Codable, Equatable {
     var cameraButton = true
     var statusTab = true
     var callButton = true
+    var communityTab = true
+    var watchMac = true             // say so when the Mac stops answering
+    var snippets: [Snippet] = []
+    var notes: [String: String] = [:]
     var startTab = 0
     var filters = ["All", "Unread", "Groups"]
     var archivedRow = true
@@ -176,7 +183,7 @@ final class Style: ObservableObject {
 
     /// Forgets everything tied to particular people, when disconnecting.
     func forgetChats() {
-        prefs.nicknames = [:]; prefs.wallpapers = [:]
+        prefs.nicknames = [:]; prefs.wallpapers = [:]; prefs.notes = [:]
         for i in prefs.folders.indices { prefs.folders[i].chats = [] }
         prune()
         save()

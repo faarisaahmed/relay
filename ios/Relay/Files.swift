@@ -83,6 +83,17 @@ final class Files {
         return u
     }
 
+    static let once = FileManager.default.temporaryDirectory.appendingPathComponent("once")
+
+    /// Moves view-once media out of the saved files, to be erased after viewing.
+    func takeOnce(_ m: Message, _ api: API?) async throws -> URL {
+        let from = try await file(m, api), to = Self.once.appendingPathComponent(from.lastPathComponent)
+        try FileManager.default.createDirectory(at: Self.once, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: to)
+        try FileManager.default.moveItem(at: from, to: to)
+        return to
+    }
+
     // MARK: outgoing
 
     func outgoing(_ name: String) -> URL { out.appendingPathComponent(name) }
@@ -168,6 +179,14 @@ final class Files {
         let i = await Task.detached(priority: .utility) { Self.decode(p, side: full ? 1200 : 180) }.value
         if let i { images.setObject(i, forKey: key as NSString, cost: cost(i)) }
         return i
+    }
+
+    func forgetAvatar(_ jid: String, version: String?) {
+        for full in [true, false] {
+            let n = hash("\(jid)|\(version ?? "")|\(full)")
+            images.removeObject(forKey: ("avatar|" + n) as NSString)
+            try? FileManager.default.removeItem(at: avatars.appendingPathComponent(n))
+        }
     }
 
     func cachedAvatar(_ jid: String, version: String?) -> UIImage? { cached("avatar|" + hash("\(jid)|\(version ?? "")|false")) }

@@ -69,7 +69,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
         guard let row = rows[id] else { return }
         cell.contentConfiguration = UIHostingConfiguration { [chat] in
             RowView(row: row, chat: chat, flash: flash == id, open: { [weak self] in self?.onOpen($0) })
-                .environmentObject(chat.app)
+                .environmentObject(chat.app).environment(\.openURL, Links.action(chat.app))
         }.margins(.all, 0)
         // After, because setting the configuration replaces the content view.
         cell.contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
@@ -170,7 +170,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
         let what = Style.shared.prefs.doubleTap
         guard !what.isEmpty else { return }
         Haptic.tap(.light)
-        if what == "reply" { chat.editing = nil; chat.reply = m } else { chat.react(m, what) }
+        if what == "reply" { chat.answer(m) } else { chat.react(m, what) }
     }
 
     // MARK: swipe right to reply
@@ -203,7 +203,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
             guard let (m, c) = swiping else { return }
             swiping = nil
             UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0) { c.contentView.transform = CGAffineTransform(scaleX: 1, y: -1) }
-            if armed && g.state == .ended && !m.isRevoked { chat.reply = m; chat.editing = nil }
+            if armed && g.state == .ended && !m.isRevoked { chat.answer(m) }
         }
     }
 }

@@ -43,15 +43,19 @@ struct Composer: View {
     @State private var showFiles = false
     @State private var busy = false
     @State private var before = 0
+    @State private var timing: Timing?
+    @State private var voiceOnce = false
+    @State private var toAll = false
+    struct Timing: Identifiable { let id = UUID(); var go: (Date) -> Void }
 
-    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event; var id: String { rawValue } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftKey: String { "draft|" + chat.jid }
 
     var body: some View {
         VStack(spacing: 0) {
-            if !suggestions.isEmpty { mentionList }
+            if !snippets.isEmpty { snippetList } else if !suggestions.isEmpty || offersAll { mentionList }
             if let m = chat.editing { strip("Editing message", m) { chat.editing = nil; text = "" } } else if let m = chat.reply { strip(app.name(m.sender), m) { chat.reply = nil } }
             if let p = preview, chat.editing == nil { linkStrip(p) }
             if rec.active { recordBar } else { inputBar }
@@ -70,6 +74,7 @@ struct Composer: View {
                 switch which {
                 case .camera: Camera { add(camera: $0) }.ignoresSafeArea()
                 case .poll: PollMaker { p in send(SendRequest(chat: chat.jid, poll: p), kind: "poll") { $0.poll = p } }
+                case .event: EventMaker { e in send(SendRequest(chat: chat.jid, event: e), kind: "event") { $0.event = e } }
                 case .place: PlacePicker { l in send(SendRequest(chat: chat.jid, location: l), kind: "location") { $0.location = l } }
                 case .contact: ContactPicker { c in send(SendRequest(chat: chat.jid, contact: c), kind: "contact") { $0.contacts = [c] } }.ignoresSafeArea()
                 case .stickers: Stickers(chat: chat.jid) { s in
@@ -81,15 +86,16 @@ struct Composer: View {
             }.environmentObject(app)
         }
         .fullScreenCover(isPresented: Binding(get: { !drafts.isEmpty }, set: { if !$0 { drafts = [] } })) {
-            DraftView(drafts: drafts, title: app.title(chat.jid)) { list, caption in sendDrafts(list, caption) }.environmentObject(app)
+            DraftView(drafts: drafts, title: app.title(chat.jid)) { list, caption in sendDrafts(list, caption) } more: { sendDrafts($0, $1, once: $2, at: $3) }.environmentObject(app)
         }
+        .sheet(item: $timing) { t in TimePicker(title: "Send later", button: "Schedule", done: t.go) }
     }
 
     // MARK: bars
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 4) {
-            Menu {
+            if chat.jid.isThread { Color.clear.frame(width: 4, height: 1) } else { Menu {
                 Button { showPhotos = true } label: { Label("Photos and videos", systemImage: "photo.on.rectangle") }
                 Button { sheet = .camera } label: { Label("Camera", systemImage: "camera") }
                 Button { showFiles = true } label: { Label("Document", systemImage: "doc") }
@@ -97,20 +103,27 @@ struct Composer: View {
                 Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
                 Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") }
                 Button { sheet = .poll } label: { Label("Poll", systemImage: "chart.bar.xaxis") }
+                Button { sheet = .event } label: { Label("Event", systemImage: "calendar") }
                 if UIPasteboard.general.hasImages { Button { paste() } label: { Label("Paste image", systemImage: "doc.on.clipboard") } }
             } label: { Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 40, height: 38) }
-                .accessibilityLabel("Attach").disabled(chat.editing != nil)
+                .accessibilityLabel("Attach").disabled(chat.editing != nil) }
             HStack(alignment: .bottom, spacing: 0) {
-                TextField("Message", text: $text, axis: .vertical).lineLimit(1...7).focused(focus).padding(.leading, 13).padding(.vertical, 8)
-                if Style.shared.prefs.stickerButton { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
+                TextField(chat.jid.isThread ? "Reply" : "Message", text: $text, axis: .vertical).lineLimit(1...7).focused(focus).padding(.leading, 13).padding(.vertical, 8)
+                if Style.shared.prefs.stickerButton && !chat.jid.isThread { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
             }
             .background(Theme.theirs, in: RoundedRectangle(cornerRadius: 19)).overlay(RoundedRectangle(cornerRadius: 19).stroke(Theme.chip))
-            if busy { ProgressView().frame(width: 40, height: 38) } else if trimmed.isEmpty && chat.editing == nil {
+            if busy { ProgressView().frame(width: 40, height: 38) } else if trimmed.isEmpty && chat.editing == nil && !chat.jid.isThread {
                 if Style.shared.prefs.cameraButton { Button { sheet = .camera } label: { Image(systemName: "camera").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Camera") }
                 Button { record() } label: { Image(systemName: "mic").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Record voice message")
             } else {
-                Button { submit() } label: { Image(systemName: chat.editing == nil ? "arrow.up" : "checkmark").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 34, height: 34).background(Theme.accent, in: Circle()) }
-                    .padding(.horizontal, 4).padding(.bottom, 2).disabled(trimmed.isEmpty).accessibilityLabel("Send").keyboardShortcut(.return, modifiers: .command)
+                let face = Image(systemName: chat.editing == nil ? "arrow.up" : "checkmark").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 34, height: 34).background(Theme.accent, in: Circle())
+                Group {
+                    if chat.editing != nil || chat.jid.isThread { Button { submit() } label: { face } } else {
+                        Menu { Button { timing = Timing { submit(at: $0) } } label: { Label("Send later", systemImage: "clock") } } label: { face } primaryAction: { submit() }.accessibilityHint("Hold to send later")
+                    }
+                }
+                .padding(.horizontal, 4).padding(.bottom, 2).disabled(trimmed.isEmpty).accessibilityLabel("Send")
+                .background { Button("") { submit() }.keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true) }
             }
         }
         .tint(Theme.accent).padding(.horizontal, 6).padding(.vertical, 6)
@@ -122,6 +135,7 @@ struct Composer: View {
             Circle().fill(.red).frame(width: 9, height: 9)
             Text(Clock.length(rec.seconds)).monospacedDigit()
             Wave(bars: Array(repeating: 4, count: max(0, 40 - rec.levels.count)) + rec.levels, progress: 0).frame(height: 28)
+            Button { voiceOnce.toggle(); Haptic.pick() } label: { Image(systemName: voiceOnce ? "1.circle.fill" : "1.circle").font(.title3).foregroundStyle(voiceOnce ? Theme.accent : Theme.faint).frame(width: 36, height: 40) }.accessibilityLabel("Can be played once").accessibilityAddTraits(voiceOnce ? .isSelected : [])
             Button { sendVoice() } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 40, height: 40).background(Theme.accent, in: Circle()) }.accessibilityLabel("Send voice message")
         }.padding(.horizontal, 8).padding(.vertical, 5)
     }
@@ -148,7 +162,28 @@ struct Composer: View {
 
     private func bareName(_ j: String) -> String { let n = app.name(j); return n.hasPrefix("~") ? String(n.dropFirst()) : n }
 
-    @State private var members: [Member] = []
+    private var members: [Member] { chat.isGroup ? chat.members : [] }
+
+    /// "@all" reaches everyone in the group.
+    private var offersAll: Bool {
+        guard chat.isGroup, !chat.jid.isThread, chat.editing == nil, let at = text.lastIndex(of: "@"), at == text.startIndex || text[text.index(before: at)].isWhitespace else { return false }
+        let q = text[text.index(after: at)...].lowercased()
+        return q != "all" && "all".hasPrefix(q)
+    }
+
+    private var snippets: [Snippet] {
+        guard text.hasPrefix("/"), !text.contains("\n"), chat.editing == nil else { return [] }
+        let q = text.dropFirst().lowercased()
+        return Array(Style.shared.prefs.snippets.filter { q.isEmpty || $0.key.lowercased().hasPrefix(q) }.prefix(5))
+    }
+
+    private var snippetList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(snippets) { s in
+                Button { text = s.text } label: { HStack(spacing: 10) { Text("/" + s.key).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent); Text(s.text).font(.subheadline).foregroundStyle(Theme.faint).lineLimit(1); Spacer() }.padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle()) }.buttonStyle(.plain)
+            }
+        }.padding(.top, 4)
+    }
 
     private var suggestions: [Member] {
         guard !members.isEmpty, let at = text.lastIndex(of: "@"), at == text.startIndex || text[text.index(before: at)].isWhitespace else { return [] }
@@ -159,6 +194,9 @@ struct Composer: View {
 
     private var mentionList: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if offersAll {
+                Button { guard let at = text.lastIndex(of: "@") else { return }; text = String(text[..<at]) + "@all "; toAll = true } label: { HStack { Image(systemName: "person.3.fill").font(.footnote).foregroundStyle(Theme.accent).frame(width: 30, height: 30).background(Theme.accent.opacity(0.14), in: Circle()); Text("all"); Text("Everyone in this group").font(.footnote).foregroundStyle(Theme.faint); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.plain)
+            }
             ForEach(suggestions) { m in
                 Button {
                     guard let at = text.lastIndex(of: "@") else { return }
@@ -175,9 +213,7 @@ struct Composer: View {
         if Style.shared.prefs.returnSends, t.count == before + 1, t.hasSuffix("\n") { before = 0; text = String(t.dropLast()); submit(); return }
         before = t.count
         if !t.isEmpty, chat.editing == nil, Date().timeIntervalSince(lastTyping) > 8 { lastTyping = Date(); app.signal("typing", chat.jid) }
-        if t.contains("@"), members.isEmpty, chat.jid.hasSuffix("@g.us"), let api = app.api {
-            Task { if let g: GroupInfo = try? await api.get("group", ["jid": chat.jid]) { members = g.members ?? [] } }
-        }
+        if t.contains("@"), members.isEmpty, chat.isGroup { chat.loadMembers() }
         let url = t.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("https://") || $0.hasPrefix("http://") }.map(String.init)
         guard url != previewURL else { return }
         previewURL = url
@@ -192,7 +228,7 @@ struct Composer: View {
 
     // MARK: sending
 
-    private func submit() {
+    private func submit(at: Date? = nil) {
         var body = trimmed, people: [String] = []
         guard !body.isEmpty else { return }
         for (n, j) in picked.sorted(by: { $0.key.count > $1.key.count }) where body.contains("@" + n) {
@@ -208,10 +244,18 @@ struct Composer: View {
         }
         var q = SendRequest(chat: chat.jid, text: body)
         if !people.isEmpty { q.mentions = people }
+        if toAll, body.range(of: "@all\\b", options: .regularExpression) != nil { q.everyone = true }
+        toAll = false
         let l = preview
         q.link = l?.url
         text = ""; picked = [:]; preview = nil; previewURL = nil; lastTyping = .distantPast
         UserDefaults.standard.removeObject(forKey: draftKey)
+        if let at {
+            q.at = Int64(at.timeIntervalSince1970 * 1000)
+            if let r = chat.reply { q.quote = Ref(chat: r.chat, id: r.id); chat.reply = nil }
+            app.schedule(q) { if text.isEmpty { text = body } } // don't lose what was typed
+            return
+        }
         send(q, kind: "text") { $0.link = l }
     }
 
@@ -226,12 +270,14 @@ struct Composer: View {
         app.send(q, preview: m, file: file)
     }
 
-    private func sendDrafts(_ list: [Draft], _ caption: String) {
+    private func sendDrafts(_ list: [Draft], _ caption: String, once: Bool = false, at: Date? = nil) {
         drafts = []
         for (i, d) in list.enumerated() {
             var q = SendRequest(chat: chat.jid)
             if i == 0 && !caption.isEmpty { q.text = caption }
             q.kind = d.kind; q.name = d.name; q.mime = d.mime
+            if once { q.once = true }
+            if let at { q.at = Int64(at.timeIntervalSince1970 * 1000) + Int64(i) }
             send(q, kind: d.kind, file: d.url) { $0.media = d.media }
         }
     }
@@ -246,7 +292,9 @@ struct Composer: View {
         let wave = rec.levels
         guard let u = recording, let s = rec.finish() else { return }
         app.signal("typing", chat.jid, on: false)
-        send(SendRequest(chat: chat.jid, kind: "voice", mime: "audio/mp4"), kind: "voice", file: u) { $0.media = Media(mime: "audio/mp4", duration: s, wave: Data(wave)) }
+        var q = SendRequest(chat: chat.jid, kind: "voice", mime: "audio/mp4")
+        if voiceOnce { q.once = true; voiceOnce = false }
+        send(q, kind: "voice", file: u) { $0.media = Media(mime: "audio/mp4", duration: s, wave: Data(wave)) }
     }
 
     // MARK: picking
@@ -356,6 +404,9 @@ struct DraftView: View {
     @State var drafts: [Draft]
     let title: String
     let send: ([Draft], String) -> Void
+    var more: (([Draft], String, Bool, Date?) -> Void)?
+    @State private var once = false
+    @State private var timing = false
     @State private var caption = ""
     @State private var at = 0
     @Environment(\.dismiss) var dismiss
@@ -373,10 +424,13 @@ struct DraftView: View {
             .tabViewStyle(.page(indexDisplayMode: drafts.count > 1 ? .always : .never))
             .safeAreaInset(edge: .bottom) {
                 HStack(alignment: .bottom) {
+                    if more != nil, drafts.allSatisfy({ ["image", "video"].contains($0.kind) }) { Button { once.toggle(); Haptic.pick() } label: { Image(systemName: once ? "1.circle.fill" : "1.circle").font(.title2).foregroundStyle(once ? Theme.accent : Theme.faint).frame(width: 40, height: 42) }.accessibilityLabel("View once").accessibilityAddTraits(once ? .isSelected : []) }
                     TextField("Add a caption", text: $caption, axis: .vertical).lineLimit(1...5).padding(.horizontal, 14).padding(.vertical, 10).background(Theme.theirs, in: RoundedRectangle(cornerRadius: 20))
-                    Button { send(drafts, caption.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 42, height: 42).background(Theme.accent, in: Circle()) }.accessibilityLabel("Send")
+                    let words = caption.trimmingCharacters(in: .whitespacesAndNewlines), face = Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 42, height: 42).background(Theme.accent, in: Circle())
+                    if let more { Menu { Button { timing = true } label: { Label("Send later", systemImage: "clock") } } label: { face } primaryAction: { more(drafts, words, once, nil) }.accessibilityLabel("Send").accessibilityHint("Hold to send later") } else { Button { send(drafts, words) } label: { face }.accessibilityLabel("Send") }
                 }.padding(10).background(Theme.bar)
             }
+            .sheet(isPresented: $timing) { TimePicker(title: "Send later", button: "Schedule") { more?(drafts, caption.trimmingCharacters(in: .whitespacesAndNewlines), once, $0) } }
             .background(Theme.canvas).navigationTitle("To \(title)").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { for d in drafts { try? FileManager.default.removeItem(at: d.url) }; dismiss() } }
@@ -439,6 +493,9 @@ struct PollMaker: View {
     @State private var name = ""
     @State private var options = ["", ""]
     @State private var multi = false
+    @State private var hide = false
+    @State private var ends = false
+    @State private var end = Date().addingTimeInterval(86400)
     @Environment(\.dismiss) var dismiss
     private var filled: [String] { var s: [String] = []; for o in options.map({ $0.trimmingCharacters(in: .whitespaces) }) where !o.isEmpty && !s.contains(o) { s.append(o) }; return s }
     var body: some View {
@@ -448,12 +505,17 @@ struct PollMaker: View {
                 Section("Options") {
                     ForEach(options.indices, id: \.self) { i in TextField("Option \(i + 1)", text: $options[i]).onChange(of: options[i]) { v in if i == options.count - 1 && !v.isEmpty && options.count < 12 { options.append("") } } }
                 }
-                Toggle("Allow several answers", isOn: $multi).tint(Theme.accent)
+                Section {
+                    Toggle("Allow several answers", isOn: $multi)
+                    Toggle("Hide who voted for what", isOn: $hide)
+                    Toggle("Close voting at a set time", isOn: $ends.animation())
+                    if ends { DatePicker("Closes", selection: $end, in: Date()...) }
+                }.tint(Theme.accent)
             }
             .navigationTitle("New poll").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) })); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) }, end: ends ? Int64(end.timeIntervalSince1970) * 1000 : nil, hide: hide ? true : nil)); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
         }
     }

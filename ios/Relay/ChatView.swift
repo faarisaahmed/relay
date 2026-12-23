@@ -13,6 +13,10 @@ struct ChatView: View {
     @State private var deleting: Message?
     @State private var searching = false
     @State private var showEmoji: Message?
+    @State private var once: Message?
+    @State private var pinning: Message?
+    @State private var remind: Message?
+    @State private var canceling: Message?
 
     struct Held { var m: Message; var image: UIImage; var frame: CGRect }
     struct Doc: Identifiable { var id: String { url.path }; var url: URL; var title: String }
@@ -20,29 +24,32 @@ struct ChatView: View {
     init(jid: String, app: AppModel) { _chat = StateObject(wrappedValue: ChatModel(jid, app)) }
 
     private var record: Chat? { app.chats[chat.jid] }
+    private var thread: Bool { chat.jid.isThread }
 
     var body: some View {
         VStack(spacing: 0) {
             if app.connection == .offline || (app.state.map { $0.wa != "connected" } ?? false) { ConnectionBar() }
+            if thread { RootBar(jid: chat.jid) } else { PinBar(chat: chat) }
             ZStack(alignment: .bottomTrailing) {
                 MessageTable(chat: chat) { m, i, f in typing = false; held = Held(m: m, image: i, frame: f) } onOpen: { open($0) } onAway: { a in withAnimation(.easeOut(duration: 0.15)) { away = a } }
                 if !chat.loaded && chat.rows.isEmpty { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                if chat.loaded && chat.rows.isEmpty { Text("No messages yet. Say hello!").foregroundStyle(Theme.faint).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if chat.loaded && chat.rows.isEmpty { Text(thread ? "No replies yet" : "No messages yet. Say hello!").foregroundStyle(Theme.faint).frame(maxWidth: .infinity, maxHeight: .infinity) }
                 if chat.loadingOlder { ProgressView().padding(8).background(.regularMaterial, in: Circle()).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 8) }
                 if away { downButton }
             }
+            if !thread { LaterBar(jid: chat.jid) }
             if record?.readOnly ?? false {
-                Text(record?.isChannel ?? false ? "Only this channel's admins can post." : "Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
+                Text(record?.isChannel ?? false ? "Only this channel's admins can post." : record?.isNews ?? false ? "Only community admins can post here. You can reply to and react to announcements." : "Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
             } else { Composer(chat: chat, focus: $typing) }
         }
-        .background(WallpaperView(w: Style.shared.wallpaper(chat.jid)).ignoresSafeArea())
+        .background(WallpaperView(w: Style.shared.wallpaper(chat.jid.group)).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bar, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
             if callable { ToolbarItem(placement: .primaryAction) { CallMenu(jid: chat.jid) } }
-            ToolbarItem(placement: .primaryAction) { Button { searching = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search this chat") }
+            if !thread { ToolbarItem(placement: .primaryAction) { Button { searching = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search this chat") } }
         }
         .onAppear { chat.visible = true }.onDisappear { chat.visible = false }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in chat.seen() }
@@ -51,24 +58,29 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.14), value: held?.m.id)
         .fullScreenCover(item: $viewing) { m in Viewer(items: chat.messages.reversed().filter { ["image", "video", "ptv"].contains($0.kind) && !$0.isRevoked && $0.viewOnce != true }, at: m.id).environmentObject(app) }
         .sheet(item: $document) { QuickLook(url: $0.url, title: $0.title).ignoresSafeArea() }
-        .sheet(item: $forwarding) { m in Forward(m: m).environmentObject(app) }
+        .fullScreenCover(item: $once) { m in OnceView(m: m).environmentObject(app) }
+        .sheet(item: $remind) { m in TimePicker(title: "Remind me", button: "Set reminder") { d in Task { let ok = await Reminders.add(m, at: d, title: app.title(chat.jid.group), text: app.summary(m)); app.toast = ok ? "You'll be reminded " + Clock.full(d) : "Allow notifications for Relay in Settings to get reminders." } } }
+        .confirmationDialog("Pin for everyone in this chat", isPresented: Binding(get: { pinning != nil }, set: { if !$0 { pinning = nil } }), titleVisibility: .visible, presenting: pinning) { m in Button("24 hours") { app.pin(m, days: 1) }; Button("7 days") { app.pin(m, days: 7) }; Button("30 days") { app.pin(m, days: 30) } }
+        .confirmationDialog("Cancel this event? Everyone will see that it's off.", isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { m in Button("Cancel event", role: .destructive) { app.run { try await $0.act("event/cancel", ["chat": .s(m.chat), "id": .s(m.id)]) } }; Button("Keep it", role: .cancel) {} }
+        .sheet(item: $forwarding) { m in Forward(list: chat.album(of: m)).environmentObject(app) }
         .sheet(item: $info) { m in MessageInfo(m: m).environmentObject(app) }
         .sheet(isPresented: $searching) { ChatSearch(chat: chat).environmentObject(app) }
         .sheet(item: $showEmoji) { m in EmojiPicker { chat.react(m, $0) } }
-        .confirmationDialog("Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
-            if canRevoke(m) { Button("Delete for everyone", role: .destructive) { chat.delete(m, everyone: true) } }
-            Button("Delete for me", role: .destructive) { chat.delete(m, everyone: false) }
+        .confirmationDialog(deleting.map { chat.album(of: $0).count > 1 } ?? false ? "Delete these photos?" : "Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
+            let all = chat.album(of: m)
+            if canRevoke(m) { Button("Delete for everyone", role: .destructive) { all.forEach { chat.delete($0, everyone: true) } } }
+            Button("Delete for me", role: .destructive) { all.forEach { chat.delete($0, everyone: false) } }
         }
     }
 
-    private func canRevoke(_ m: Message) -> Bool { m.mine && !m.isRevoked && m.status > Status.pending && m.date.timeIntervalSinceNow > -60 * 3600 }
+    private func canRevoke(_ m: Message) -> Bool { (m.mine && m.date.timeIntervalSinceNow > -60 * 3600 || chat.isGroup && chat.isAdmin) && !m.isRevoked && m.status > Status.pending }
 
-    private var callable: Bool { Style.shared.prefs.callButton && chat.jid != app.me && record?.isChannel != true && record?.readOnly != true }
+    private var callable: Bool { Style.shared.prefs.callButton && chat.jid != app.me && record?.isChannel != true && record?.readOnly != true && record?.isNews != true && !thread }
 
     private var header: some View {
-        Button { typing = false; app.push(.info(chat.jid)) } label: {
+        Button { typing = false; if !thread { app.push(.info(chat.jid)) } } label: {
             HStack(spacing: 9) {
-                Avatar(jid: chat.jid, size: 34)
+                Avatar(jid: chat.jid.group, size: 34)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(app.title(chat.jid)).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
                     if let s = subtitle { Text(s).font(.caption2).foregroundStyle(app.typing[chat.jid] != nil ? Theme.accent : Theme.faint).lineLimit(1) }
@@ -78,6 +90,7 @@ struct ChatView: View {
     }
 
     private var subtitle: String? {
+        if thread { return app.name(chat.jid.group) }
         if let t = app.typing[chat.jid] {
             let what = t.audio ? "recording…" : "typing…"
             return record?.isGroup ?? false ? "\(app.name(t.sender)) is \(what)" : what
@@ -87,6 +100,7 @@ struct ChatView: View {
             if let l = p.lastSeen { return "last seen \(Clock.full(l))" }
         }
         if let c = record, c.isChannel { return followers(c.followers) }
+        if let p = record?.parent, record?.isNews != true, let c = app.chats[p] { return app.name(c.jid) }
         return record?.isGroup ?? false ? "Tap for group details" : nil
     }
 
@@ -99,6 +113,7 @@ struct ChatView: View {
 
     private func open(_ m: Message) {
         typing = false
+        if m.once { once = m; return }
         if m.kind != "document" { viewing = m; return }
         Task { do { document = Doc(url: try await app.files.file(m, app.api), title: m.media?.file ?? "Document") } catch { app.toast = error.localizedDescription } }
     }
@@ -106,7 +121,10 @@ struct ChatView: View {
     private func act(_ a: HoldMenu.Action, _ m: Message) {
         held = nil
         switch a {
-        case .reply: chat.editing = nil; chat.reply = m
+        case .reply: chat.answer(m)
+        case .pin: if m.isPinned { app.pin(m, days: 0) } else { pinning = m }
+        case .remind: remind = m
+        case .cancel: canceling = m
         case .copy: UIPasteboard.general.string = app.readable(m.body, m.mentions)
         case .forward: forwarding = m
         case .edit: chat.reply = nil; chat.editing = m
@@ -122,7 +140,7 @@ struct ChatView: View {
 
 /// Reactions and actions around a message you're holding.
 struct HoldMenu: View {
-    enum Action { case reply, copy, forward, edit, star, info, delete, retry, privately, emoji }
+    enum Action { case reply, copy, forward, edit, star, info, delete, retry, privately, emoji, pin, remind, cancel }
     let held: ChatView.Held
     @ObservedObject var chat: ChatModel
     let close: () -> Void
@@ -136,12 +154,16 @@ struct HoldMenu: View {
         if m.post != nil {
             return (m.body.isEmpty ? [] : [(.copy, "Copy", "doc.on.doc")]) + (m.kind == "poll" ? [] : [(.forward, "Forward", "arrowshape.turn.up.right")]) + (m.mine ? [(.delete, "Delete", "trash")] : [])
         }
-        var out: [(Action, String, String)] = [(.reply, "Reply", "arrowshape.turn.up.left")]
-        if chat.jid.hasSuffix("@g.us") && !m.mine { out.append((.privately, "Message privately", "person")) }
+        let c = chat.record, news = c?.isNews ?? false
+        var out: [(Action, String, String)] = c?.readOnly != true || news ? [(.reply, "Reply", "arrowshape.turn.up.left")] : []
+        if chat.isGroup && !m.mine { out.append((.privately, "Message privately", "person")) }
         if !m.body.isEmpty { out.append((.copy, "Copy", "doc.on.doc")) }
-        if m.viewOnce != true && m.kind != "poll" { out.append((.forward, "Forward", "arrowshape.turn.up.right")) }
+        if !m.once && !["poll", "event", "invite"].contains(m.kind) { out.append((.forward, "Forward", "arrowshape.turn.up.right")) }
         if m.mine && ["text", "image", "video", "document"].contains(m.kind) && m.date.timeIntervalSinceNow > -15 * 60 && m.status > 0 { out.append((.edit, "Edit", "pencil")) }
         out.append((.star, m.isStarred ? "Unstar" : "Star", m.isStarred ? "star.slash" : "star"))
+        if !chat.jid.isThread, m.seq > 0, c?.readOnly != true { out.append((.pin, m.isPinned ? "Unpin" : "Pin", m.isPinned ? "pin.slash" : "pin")) }
+        out.append((.remind, "Remind me", "alarm"))
+        if m.mine, m.event != nil, m.event?.canceled != true { out.append((.cancel, "Cancel event", "calendar.badge.minus")) }
         if m.mine { out.append((.info, "Info", "info.circle")) }
         out.append((.delete, "Delete", "trash"))
         return out
@@ -149,7 +171,7 @@ struct HoldMenu: View {
 
     var body: some View {
         GeometryReader { g in
-            let origin = g.frame(in: .global).origin, rowH: CGFloat = 42, menuH = CGFloat(items.count) * rowH, canReact = !held.m.isRevoked && held.m.status > 0
+            let origin = g.frame(in: .global).origin, rowH: CGFloat = min(42, max(30, (g.size.height - 210) / CGFloat(items.count))), menuH = CGFloat(items.count) * rowH, canReact = !held.m.isRevoked && held.m.status > 0
             let h = min(held.frame.height, max(80, g.size.height - menuH - 110)), wanted = held.frame.minY - origin.y
             let y = min(max(wanted, canReact ? 66 : 12), g.size.height - menuH - h - 24)
             ZStack(alignment: .topLeading) {
@@ -260,7 +282,7 @@ struct FoundRow: View {
 }
 
 struct Forward: View {
-    let m: Message
+    let list: [Message]
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) var dismiss
     @State private var picked: [String] = []
@@ -275,13 +297,13 @@ struct Forward: View {
         }
     }
     private func send() {
-        for j in picked {
+        for j in picked { for m in list {
             let q = SendRequest(chat: j, text: m.text, forward: Ref(chat: m.chat, id: m.id))
             var p = m
             p.id = q.id; p.reactions = nil; p.quote = nil; p.starred = nil; p.edited = nil; p.forwarded = true; p.seq = 0
             app.files.copy(m, to: j, id: q.id)
             app.send(q, preview: p)
-        }
+        } }
         dismiss()
     }
 }

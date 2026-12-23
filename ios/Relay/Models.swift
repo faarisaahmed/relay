@@ -32,8 +32,18 @@ struct Message: Codable, Equatable, Identifiable {
     var post: Int?
     var views: Int?
     var counts: [String: Int]?
+    var pinned: Int64?
+    var event: Event?
+    var invite: Invite?
+    var everyone: Bool?
+    var opened: Bool?
+    var replies: Int?
     var seq: Int64
 
+    var once: Bool { viewOnce ?? false }
+    var isPinned: Bool { Double(pinned ?? 0) / 1000 > Date().timeIntervalSince1970 }
+    /// Part of a grid when several come in a row.
+    var tiles: Bool { ["image", "video"].contains(kind) && body.isEmpty && quote == nil && !once && !isRevoked && status != Status.failed && forwarded != true }
     var mine: Bool { fromMe ?? false }
     var isRevoked: Bool { revoked ?? false }
     var isStarred: Bool { starred ?? false }
@@ -68,7 +78,43 @@ struct Poll: Codable, Equatable {
     var name: String
     var multi: Bool?
     var options: [Option]
+    var end: Int64?
+    var hide: Bool?
+    var ended: Bool { (end ?? 0) > 0 && Double(end!) / 1000 < Date().timeIntervalSince1970 }
     struct Option: Codable, Equatable { var name: String; var voters: [String]? }
+}
+
+/// Something people can say they're coming to.
+struct Event: Codable, Equatable {
+    var name: String
+    var desc: String?
+    var start: Int64
+    var end: Int64?
+    var place: String?
+    var link: String?
+    var canceled: Bool?
+    var going: [String]?
+    var maybe: [String]?
+    var no: [String]?
+    var from: Date { Date(timeIntervalSince1970: Double(start) / 1000) }
+    var to: Date? { (end ?? 0) > start ? Date(timeIntervalSince1970: Double(end!) / 1000) : nil }
+}
+
+struct Invite: Codable, Equatable { var jid: String; var name: String; var code: String; var expires: Int64?; var community: Bool? }
+struct Invitation: Codable, Equatable { var jid: String; var name: String; var about: String?; var people: Int?; var community: Bool?; var approval: Bool?; var joined: Bool? }
+struct SubGroup: Codable, Equatable, Identifiable { var jid: String; var name: String; var joined: Bool?; var news: Bool?; var id: String { jid } }
+struct CommunityInfo: Codable, Equatable { var jid: String; var name: String; var topic: String?; var approval: Bool?; var admin: Bool?; var people: Int?; var members: [Member]?; var groups: [SubGroup]? }
+struct JoinRequest: Codable, Equatable, Identifiable { var jid: String; var at: Int64?; var id: String { jid } }
+struct Later: Codable, Equatable, Identifiable { var id: String; var chat: String; var at: Int64; var kind: String; var text: String?; var error: String?; var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) } }
+struct CatchUp: Codable { var forYou: [Message]; var news: [Message]; var events: [Message]; var polls: [Message]; var waiting: [Message] }
+struct Health: Codable { var backup: Int64?; var free: Int64; var tailscale: Bool; var battery: Int; var push: Bool; var since: Int64; var later: Int; var wa: String }
+
+/// Replies to an announcement live under "<group>/<announcement id>".
+extension String {
+    var isThread: Bool { contains("/") }
+    var group: String { split(separator: "/").first.map(String.init) ?? self }
+    var root: String { split(separator: "/").last.map(String.init) ?? self }
+    var isGroup: Bool { group.hasSuffix("@g.us") }
 }
 
 struct Location: Codable, Equatable {
@@ -113,10 +159,15 @@ struct Chat: Codable, Equatable, Identifiable, Hashable {
     var channel: Bool?
     var followers: Int?
     var avatar: String?
+    var community: Bool?
+    var parent: String?
+    var news: Bool?
     var seq: Int64
 
     var id: String { jid }
     var isChannel: Bool { channel ?? false }
+    var isCommunity: Bool { community ?? false }
+    var isNews: Bool { news ?? false }
     var isGroup: Bool { group ?? false }
     var isPinned: Bool { (pinned ?? 0) > 0 }
     var isArchived: Bool { archived ?? false }
@@ -135,6 +186,7 @@ struct Member: Codable, Equatable, Identifiable {
     var jid: String
     var admin: Bool?
     var owner: Bool?
+    var tag: String?
     var id: String { jid }
 }
 
@@ -146,6 +198,11 @@ struct GroupInfo: Codable, Equatable {
     var created: Int64?
     var announce: Bool?
     var locked: Bool?
+    var community: Bool?
+    var parent: String?
+    var news: Bool?
+    var approval: Bool?
+    var addAll: Bool?
     var members: [Member]?
 }
 
@@ -195,6 +252,10 @@ struct SendRequest: Codable {
     var name: String?
     var mime: String?
     var color: UInt32?
+    var everyone: Bool?
+    var once: Bool?
+    var event: Event?
+    var at: Int64?
 
     static func newID() -> String {
         "3EB0" + (0..<9).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined()

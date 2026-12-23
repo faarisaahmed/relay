@@ -72,11 +72,13 @@ struct VoiceView: View {
     let m: Message
     @EnvironmentObject var app: AppModel
     @ObservedObject private var player = Player.shared
+    @ObservedObject private var words = Transcripts.shared
 
     @Environment(\.ink) var ink
     private var tint: Color { ink?.accent ?? Theme.accent }
     var body: some View {
         let on = player.id == m.id, f = on ? player.progress : 0
+        VStack(alignment: .leading, spacing: 5) {
         HStack(spacing: 10) {
             Button { player.toggle(m, app) } label: {
                 Group {
@@ -89,6 +91,7 @@ struct VoiceView: View {
                     .gesture(DragGesture(minimumDistance: 0).onChanged { g in player.seek(m, g.location.x / 168) })
                 HStack {
                     Text(Clock.length(on ? player.seconds : m.media?.duration ?? 0)).font(.caption2.monospacedDigit()).foregroundStyle((ink?.faint ?? Theme.faint))
+                    if m.kind == "voice", words.text[m.id] == nil, m.seq > 0 { Button { words.make(m, app) } label: { if words.busy == m.id { ProgressView().controlSize(.mini) } else { Image(systemName: "text.quote").font(.caption) } }.buttonStyle(.borderless).foregroundStyle(tint).accessibilityLabel("Show as text") }
                     Spacer()
                     Meta(m: m)
                 }
@@ -99,6 +102,8 @@ struct VoiceView: View {
                 }.buttonStyle(.plain).accessibilityLabel("Playback speed")
             }
         }.padding(.vertical, 2)
+        if let t = words.text[m.id] { Text(t).font(.subheadline).textSelection(.enabled).frame(maxWidth: 250, alignment: .leading) }
+        }
     }
 }
 

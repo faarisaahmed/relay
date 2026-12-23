@@ -660,5 +660,8 @@ func (a *App) OpenedOnce(ctx context.Context, chat, id string) error {
 			t.Save(r)
 		}
 	})
-	return a.Played(ctx, chat, id)
+	if err = a.Played(ctx, chat, id); err != nil {
+		a.log("view-once receipt: %v", err) // it is gone either way
+	}
+	return nil
 }

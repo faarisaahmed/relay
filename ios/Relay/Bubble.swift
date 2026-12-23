@@ -20,21 +20,28 @@ struct RowView: View {
                 .padding(.horizontal, 14).padding(.vertical, 6).background(Theme.bar, in: Capsule()).frame(maxWidth: .infinity).padding(.vertical, 2).background(Theme.accent.opacity(0.12)).padding(.vertical, 8)
         case .message(let m) where m.kind == "system":
             pill(app.systemText(m.body)).padding(.vertical, 4)
-        case .message(let m):
+        case .message(let m): bubble(m)
+        case .album(let l): if let m = l.last { bubble(m, l) }
+        }
+    }
+
+    @ViewBuilder private func bubble(_ m: Message, _ album: [Message] = []) -> some View {
             let look = Style.shared.look, right = m.mine && !look.oneSide, faces = look.groupAvatars && row.group && !m.mine
             HStack(alignment: .bottom, spacing: 6) {
                 if right { Spacer(minLength: look.margin) }
                 if faces { if row.last { Avatar(jid: m.sender, size: 28) } else { Color.clear.frame(width: 28, height: 1) } }
                 VStack(alignment: right ? .trailing : .leading, spacing: 0) {
-                    Bubble(m: m, row: row, chat: chat, right: right, open: open)
-                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = m.reactions, !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
+                    Bubble(m: m, row: row, chat: chat, right: right, album: album, open: open)
+                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
+                    if row.news, !m.isRevoked, m.seq > 0 {
+                        Button { chat?.answer(m) } label: { Label(m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply", systemImage: "bubble.left.and.bubble.right").font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
+                    }
                 }
                 if !right { Spacer(minLength: look.margin) }
             }
             .padding(.horizontal, look.shape == "tail" ? 13 : 10).padding(.top, row.first ? look.gap + 5 : look.gap)
             .background(flash ? Theme.accent.opacity(0.18) : .clear)
             .animation(.easeOut(duration: 0.4), value: flash)
-        }
     }
 
     private func pill(_ s: String) -> some View {
@@ -70,6 +77,7 @@ struct Bubble: View {
     let row: Row
     let chat: ChatModel?
     let right: Bool
+    var album: [Message] = []
     let open: (Message) -> Void
     @EnvironmentObject var app: AppModel
     @Environment(\.colorScheme) var scheme
@@ -78,12 +86,12 @@ struct Bubble: View {
     private var look: Look { Style.shared.look }
     private var ink: Theme.Ink { Theme.ink(mine: m.mine, dark: scheme == .dark) }
     private var bare: Bool { !m.isRevoked && (m.kind == "sticker" || (look.bigEmoji && m.kind == "text" && m.quote == nil && m.link == nil && Formatter.isBigEmoji(m.body))) }
-    private var visual: Bool { !m.isRevoked && ["image", "video", "ptv"].contains(m.kind) }
+    private var visual: Bool { !m.isRevoked && !m.once && ["image", "video", "ptv"].contains(m.kind) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let s = row.sender {
-                Text(s).font(.footnote.weight(.semibold)).foregroundStyle(Theme.color(for: m.sender)).lineLimit(1)
+                (Text(s).font(.footnote.weight(.semibold)).foregroundColor(Theme.color(for: m.sender)) + Text(row.tag.map { "  " + $0 } ?? "").font(.caption).foregroundColor(ink.faint)).lineLimit(1)
                     .padding(.horizontal, visual ? 7 : 0).padding(.top, visual ? 3 : 0).padding(.bottom, visual ? 4 : 2)
             }
             if m.forwarded ?? false, !m.isRevoked {
@@ -113,6 +121,10 @@ struct Bubble: View {
     @ViewBuilder private var content: some View {
         if m.isRevoked {
             line(Text("\(Image(systemName: "nosign")) \(m.mine ? "You deleted this message" : "This message was deleted")").italic().foregroundColor(ink.faint))
+        } else if m.once && m.kind != "unsupported" {
+            OnceCard(m: m, open: open)
+        } else if !album.isEmpty {
+            AlbumView(items: album, open: open)
         } else {
             switch m.kind {
             case "text":
@@ -129,13 +141,15 @@ struct Bubble: View {
             case "location": PlaceView(m: m)
             case "contact": ContactView(m: m)
             case "poll": PollView(m: m, chat: chat)
+            case "event": EventView(m: m)
+            case "invite": InviteView(m: m)
             default: line(Text(m.body.isEmpty ? "This kind of message can only be opened in WhatsApp." : m.body).italic().foregroundColor(ink.faint))
             }
         }
     }
 
     private var words: some View {
-        let names = (m.mentions ?? []).map { let n = app.name($0); return n.hasPrefix("~") ? String(n.dropFirst()) : n }
+        let names = (m.mentions ?? []).map { let n = app.name($0); return n.hasPrefix("~") ? String(n.dropFirst()) : n } + (m.everyone ?? false ? ["all"] : [])
         return line(Text(Formatter.rich(app.readable(m.body, m.mentions), names: names, key: "\(m.id)|\(m.edited ?? false)|\(m.body.hashValue)|\(row.names)|\(Style.shared.version)|\(scheme)", accent: ink.accent)))
     }
 
@@ -157,11 +171,12 @@ struct Meta: View {
 
     static func views(_ n: Int) -> String { n.formatted(.number.notation(.compactName)) }
     static func spacer(_ m: Message) -> String {
-        Clock.time(m.date).replacingOccurrences(of: " ", with: "\u{00A0}") + (m.edited ?? false ? "\u{00A0}Edited" : "") + (m.isStarred ? "\u{00A0}★" : "") + (m.views.map { "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" + Meta.views($0) } ?? "") + (m.mine ? "\u{00A0}\u{00A0}✓✓" : "")
+        Clock.time(m.date).replacingOccurrences(of: " ", with: "\u{00A0}") + (m.edited ?? false ? "\u{00A0}Edited" : "") + (m.isStarred ? "\u{00A0}★" : "") + (m.isPinned ? "\u{00A0}★" : "") + (m.views.map { "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" + Meta.views($0) } ?? "") + (m.mine ? "\u{00A0}\u{00A0}✓✓" : "")
     }
 
     var body: some View {
         HStack(spacing: 3) {
+            if m.isPinned { Image(systemName: "pin.fill").font(.system(size: 8)).accessibilityLabel("Pinned") }
             if m.isStarred { Image(systemName: "star.fill").font(.system(size: 8)) }
             if m.edited ?? false { Text("Edited") }
             if let v = m.views { Image(systemName: "eye").font(.system(size: 9)); Text(Meta.views(v)).padding(.trailing, 2).accessibilityLabel("\(v) views") }
@@ -302,8 +317,6 @@ struct VisualView: View {
             }
             if let p = app.uploads[m.id] {
                 ProgressView(value: p).progressViewStyle(.circular).tint(.white).padding(12).background(.black.opacity(0.45), in: Circle())
-            } else if m.viewOnce ?? false {
-                Label("Open on your phone", systemImage: "1.circle").font(.footnote.weight(.medium)).foregroundStyle(.white).padding(9).background(.black.opacity(0.5), in: Capsule())
             } else if video {
                 Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).padding(15).background(.black.opacity(0.45), in: Circle())
             } else if failed {
@@ -315,13 +328,13 @@ struct VisualView: View {
         .overlay(alignment: .bottomTrailing) { if m.body.isEmpty { Meta(m: m, light: true).padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.35), in: Capsule()).padding(5) } }
         .clipShape(RoundedRectangle(cornerRadius: m.kind == "ptv" ? 105 : 13))
         .contentShape(Rectangle())
-        .onTapGesture { if failed { failed = false; Task { await load() } } else if m.viewOnce != true { open(m) } }
+        .onTapGesture { if failed { failed = false; Task { await load() } } else { open(m) } }
         .task(id: m.id) { await load() }
         .accessibilityLabel(video ? "Video" : "Photo").accessibilityAddTraits(.isButton)
     }
 
     private func load() async {
-        guard !video, m.viewOnce != true, image == nil else { return }
+        guard !video, image == nil else { return }
         do { image = try await app.files.image(m, side: side, app.api) } catch is CancellationError {} catch { failed = true }
     }
 }
@@ -421,7 +434,7 @@ struct PollView: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name).font(.body.weight(.semibold))
-                    Text(p.multi ?? false ? "Choose one or more" : "Choose one").font(.caption).foregroundStyle((ink?.faint ?? Theme.faint))
+                    Text((p.ended ? "Ended" : p.multi ?? false ? "Choose one or more" : "Choose one") + ((p.end ?? 0) > 0 && !p.ended ? " · ends " + Clock.full(Date(timeIntervalSince1970: Double(p.end!) / 1000)) : "") + (p.hide ?? false ? " · votes are private" : "")).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint))
                 }
                 ForEach(p.options, id: \.name) { o in
                     let n = o.voters?.count ?? 0, mine = o.voters?.contains(app.me) ?? false
@@ -435,10 +448,10 @@ struct PollView: View {
                                 }.frame(height: 5)
                             }
                         }
-                    }.buttonStyle(.plain).animation(.easeOut(duration: 0.25), value: n)
+                    }.buttonStyle(.plain).disabled(p.ended).animation(.easeOut(duration: 0.25), value: n)
                 }
                 HStack {
-                    if total > 0 { Button("View votes") { voters = true }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
+                    if total > 0 && p.hide != true { Button("View votes") { voters = true }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
                     Spacer()
                     Meta(m: m)
                 }

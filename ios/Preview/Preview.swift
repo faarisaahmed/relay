@@ -41,6 +41,13 @@ enum Preview {
             case "updates": await Flow(app).updates(); continue
             case "news": app.tab = 1; app.updates = [.chat(p[1])]
             case "newsinfo": app.tab = 1; app.updates = [.info(p[1])]
+            case "groups": await Flow(app).groups(); continue
+            case "place": app.tab = 3; app.places = [.community(p[1])]
+            case "placeinfo": app.tab = 3; app.places = [.info(p[1])]
+            case "catchup": app.tab = 0; app.path = [.catchup]
+            case "invite": app.invitation = .init(code: "https://chat.whatsapp.com/abc")
+            case "later": app.schedule(SendRequest(chat: p[1], text: "Happy birthday! 🎂", at: Int64(Date().timeIntervalSince1970 * 1000) + 86_400_000)); await wait(0.8)
+            case "say": app.send(SendRequest(chat: app.visibleChat ?? "", event: Event(name: p[1], start: Int64(Date().timeIntervalSince1970 * 1000) + 200_000_000, place: "Pier 4")))
             case "custom": await Flow(app).custom(); continue
             case "flow": await Flow(app).run(); continue
             case "offline": await Flow(app).offline(dir); continue
@@ -70,6 +77,13 @@ enum Preview {
         case "write": v = AnyView(StatusWriter())
         case "follow": v = AnyView(FollowChannel())
         case "mystatus": v = AnyView(StatusPreview())
+        case "mac": v = AnyView(MacView())
+        case "profile": v = AnyView(ProfileView())
+        case "event": v = AnyView(EventMaker { _ in })
+        case "poll": v = AnyView(PollMaker { _ in })
+        case "time": v = AnyView(TimePicker(title: "Send later", button: "Schedule") { _ in })
+        case "scheduled": v = AnyView(LaterView())
+        case "requests": v = AnyView(Requests(jid: "120363000000000012@g.us"))
         case "privacy": v = AnyView(PrivacySettings())
         default: v = AnyView(ChattingSettings())
         }
