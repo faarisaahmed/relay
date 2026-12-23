@@ -602,7 +602,8 @@ func (a *App) CancelEvent(ctx context.Context, chat, id string) error {
 		if err != nil {
 			return err
 		}
-		if _, err = cli.SendMessage(ctx, jid, &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{TargetMessageKey: r.key(jid), EncPayload: enc, EncIV: iv, SecretEncType: waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum()}}); err != nil {
+		if _, err = cli.SendMessage(ctx, jid, &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{TargetMessageKey: r.key(jid), EncPayload: enc, EncIV: iv, SecretEncType: waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum()}},
+			whatsmeow.SendRequestExtra{AdditionalNodes: &[]waBinary.Node{{Tag: "meta", Attrs: waBinary.Attrs{"event_type": "edit"}}}}); err != nil {
 			return err
 		}
 	}

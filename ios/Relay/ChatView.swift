@@ -30,6 +30,20 @@ struct ChatView: View {
     private var thread: Bool { chat.jid.isThread }
 
     var body: some View {
+        dialogs
+        .sheet(item: $forwarding) { m in Forward(list: chat.album(of: m)).environmentObject(app) }
+        .sheet(item: $info) { m in MessageInfo(m: m).environmentObject(app) }
+        .sheet(isPresented: $searching) { ChatSearch(chat: chat).environmentObject(app) }
+        .sheet(item: $showEmoji) { m in EmojiPicker { chat.react(m, $0) } }
+        .confirmationDialog(deleting.map { chat.album(of: $0).count > 1 } ?? false ? "Delete these photos?" : "Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
+            let all = chat.album(of: m)
+            if canRevoke(m) { Button("Delete for everyone", role: .destructive) { all.forEach { chat.delete($0, everyone: true) } } }
+            Button("Delete for me", role: .destructive) { all.forEach { chat.delete($0, everyone: false) } }
+        }
+    }
+
+    // Kept in parts so the compiler can check each quickly.
+    private var screen: some View {
         VStack(spacing: 0) {
             if app.connection == .offline || (app.state.map { $0.wa != "connected" } ?? false) { ConnectionBar() }
             if thread { RootBar(jid: chat.jid) } else { PinBar(chat: chat) }
@@ -54,6 +68,10 @@ struct ChatView: View {
             if callable { ToolbarItem(placement: .primaryAction) { CallMenu(jid: chat.jid) } }
             if !thread { ToolbarItem(placement: .primaryAction) { Button { searching = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search this chat") } }
         }
+    }
+
+    private var live: some View {
+        screen
         .onAppear { chat.visible = true }.onDisappear { chat.visible = false }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in chat.seen() }
         .onChange(of: app.namesVersion) { _ in chat.namesChanged() }
@@ -61,6 +79,10 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.14), value: held?.m.id)
         .fullScreenCover(item: $viewing) { m in Viewer(items: chat.messages.reversed().filter { ["image", "video", "ptv"].contains($0.kind) && !$0.isRevoked && $0.viewOnce != true }, at: m.id).environmentObject(app) }
         .sheet(item: $document) { QuickLook(url: $0.url, title: $0.title).ignoresSafeArea() }
+    }
+
+    private var choosing: some View {
+        live
         .translates($translating)
         .sheet(item: $chat.reactors) { m in Reactors(list: chat.album(of: m).flatMap { $0.reactions ?? [] }).environmentObject(app) }
         .sheet(isPresented: $forwardAll, onDismiss: { chat.pick(nil) }) { Forward(list: chat.picked).environmentObject(app) }
@@ -69,19 +91,14 @@ struct ChatView: View {
             if l.allSatisfy(canRevoke) { Button("Delete for everyone", role: .destructive) { chat.pick(nil); l.forEach { chat.delete($0, everyone: true) } } }
             Button("Delete for me", role: .destructive) { chat.pick(nil); l.forEach { chat.delete($0, everyone: false) } }
         }
+    }
+
+    private var dialogs: some View {
+        choosing
         .fullScreenCover(item: $once) { m in OnceView(m: m).environmentObject(app) }
         .sheet(item: $remind) { m in TimePicker(title: "Remind me", button: "Set reminder") { d in Task { let ok = await Reminders.add(m, at: d, title: app.title(chat.jid.group), text: app.summary(m)); app.toast = ok ? "You'll be reminded " + Clock.full(d) : "Allow notifications for Relay in Settings to get reminders." } } }
         .confirmationDialog("Pin for everyone in this chat", isPresented: Binding(get: { pinning != nil }, set: { if !$0 { pinning = nil } }), titleVisibility: .visible, presenting: pinning) { m in Button("24 hours") { app.pin(m, days: 1) }; Button("7 days") { app.pin(m, days: 7) }; Button("30 days") { app.pin(m, days: 30) } }
         .confirmationDialog("Cancel this event? Everyone will see that it's off.", isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { m in Button("Cancel event", role: .destructive) { app.run { try await $0.act("event/cancel", ["chat": .s(m.chat), "id": .s(m.id)]) } }; Button("Keep it", role: .cancel) {} }
-        .sheet(item: $forwarding) { m in Forward(list: chat.album(of: m)).environmentObject(app) }
-        .sheet(item: $info) { m in MessageInfo(m: m).environmentObject(app) }
-        .sheet(isPresented: $searching) { ChatSearch(chat: chat).environmentObject(app) }
-        .sheet(item: $showEmoji) { m in EmojiPicker { chat.react(m, $0) } }
-        .confirmationDialog(deleting.map { chat.album(of: $0).count > 1 } ?? false ? "Delete these photos?" : "Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
-            let all = chat.album(of: m)
-            if canRevoke(m) { Button("Delete for everyone", role: .destructive) { all.forEach { chat.delete($0, everyone: true) } } }
-            Button("Delete for me", role: .destructive) { all.forEach { chat.delete($0, everyone: false) } }
-        }
     }
 
     private func canRevoke(_ m: Message) -> Bool { (m.mine && m.date.timeIntervalSinceNow > -60 * 3600 || chat.isGroup && chat.isAdmin) && !m.isRevoked && m.status > Status.pending }
