@@ -63,6 +63,23 @@ enum Preview {
                     print("time", r, why, Int(Date().timeIntervalSince(t) * 1000), "ms")
                 }
                 continue
+            case "once":
+                let l: [Message]? = try? await app.api?.get("messages", ["chat": p[1], "n": "50"])
+                guard let m = l?.first(where: { $0.once }) else { print("no view-once message"); continue }
+                onceShown = m
+                page("once", app)
+                await wait(1.5)
+                let after: [Message]? = try? await app.api?.get("messages", ["chat": p[1], "n": "50"])
+                print("once: recorded", UIScreen.main.isCaptured, "used up", after?.first { $0.id == m.id }?.opened ?? false)
+            case "album":
+                for h in [0.05, 0.3, 0.55, 0.8, 0.95] {
+                    let u = app.files.newOutgoing("jpg"), q = SendRequest(chat: app.visibleChat ?? "", kind: "image", name: "a.jpg", mime: "image/jpeg")
+                    try? UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { c in UIColor(hue: h, saturation: 0.45, brightness: 0.8, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 400, height: 300)) }.jpegData(compressionQuality: 0.8)?.write(to: u)
+                    var m = Message(id: q.id, chat: q.chat, sender: app.me, ts: 0, kind: "image", status: 0, seq: 0)
+                    m.media = Media(mime: "image/jpeg", w: 400, h: 300)
+                    app.send(q, preview: m, file: u)
+                }
+                await wait(2)
             case "pick": (table()?.delegate as? TableController)?.previewPick()
             case "theme": if let t = Look.presets.first(where: { $0.name == p[1] }) { Style.shared.look = Style.shared.look.applying(t) }
             case "page": app.tab = 0; app.path = []; page(p[1], app)
@@ -75,6 +92,8 @@ enum Preview {
         print("messages loaded:", table()?.numberOfRows(inSection: 0) ?? 0)
         exit(0)
     }
+
+    static var onceShown: Message?
 
     /// Shows a settings page on its own, over the app.
     static func page(_ n: String, _ app: AppModel) {
@@ -90,6 +109,7 @@ enum Preview {
         case "follow": v = AnyView(FollowChannel())
         case "mystatus": v = AnyView(StatusPreview())
         case "join": v = AnyView(InviteSheet(ref: .init(code: "x")))
+        case "once": v = AnyView(OnceView(m: onceShown!))
         case "mac": v = AnyView(MacView())
         case "profile": v = AnyView(ProfileView())
         case "event": v = AnyView(EventMaker { _ in })

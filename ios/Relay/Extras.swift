@@ -202,6 +202,7 @@ struct OnceView: View {
     @State private var player: AVPlayer?
     @State private var error: String?
     @State private var watched = UIScreen.main.isCaptured
+    @State private var taken = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -211,13 +212,20 @@ struct OnceView: View {
         }
         .overlay(alignment: .topLeading) { Button { dismiss() } label: { Image(systemName: "xmark").font(.headline).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.4), in: Circle()) }.padding().accessibilityLabel("Close") }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in watched = UIScreen.main.isCaptured; if watched { player?.pause() } }
-        .task {
+        .task(id: watched) {
+            // Only used up once it can really be seen.
+            guard !watched, !taken else { if !watched { player?.play() }; return }
+            taken = true
             do {
                 let u = try await app.files.takeOnce(m, app.api)
                 file = u
                 try await app.api?.act("opened", ["chat": .s(m.chat), "id": .s(m.id)])
-                if m.kind == "image" { image = UIImage(contentsOfFile: u.path); erase() } else { let p = AVPlayer(url: u); player = p; p.play() }
-            } catch { self.error = error.localizedDescription }
+                if m.kind == "image" { // all in memory first, as the file goes at once
+                    guard let i = (try? Data(contentsOf: u)).flatMap({ UIImage(data: $0) }) else { throw CocoaError(.fileReadCorruptFile) }
+                    image = i
+                    erase()
+                } else { let p = AVPlayer(url: u); player = p; p.play() }
+            } catch { self.error = error.localizedDescription; if file == nil { taken = false } }
         }
         .onDisappear { player?.pause(); erase() }
     }

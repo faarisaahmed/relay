@@ -135,11 +135,11 @@ struct ChatView: View {
 
     private var pickBar: some View {
         let l = chat.picked, words = l.filter { !$0.body.isEmpty }
-        return HStack(spacing: 22) {
-            Button("Cancel") { chat.pick(nil) }
-            Spacer()
+        return HStack(spacing: 18) {
+            Button("Cancel") { chat.pick(nil) }.fixedSize()
+            Spacer(minLength: 0)
             Text("\(l.count) selected").font(.subheadline).foregroundStyle(Theme.faint).fixedSize()
-            Spacer()
+            Spacer(minLength: 0)
             Button { UIPasteboard.general.string = words.map { app.readable($0.body, $0.mentions) }.joined(separator: "\n"); chat.pick(nil) } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy").disabled(words.isEmpty)
             Button { l.filter { !$0.isStarred }.forEach(chat.star); chat.pick(nil) } label: { Image(systemName: "star") }.accessibilityLabel("Star").disabled(l.isEmpty)
             Button { forwardAll = true } label: { Image(systemName: "arrowshape.turn.up.right") }.accessibilityLabel("Forward").disabled(l.isEmpty || l.contains { $0.once || $0.isRevoked || ["poll", "event", "invite", "unsupported"].contains($0.kind) })
