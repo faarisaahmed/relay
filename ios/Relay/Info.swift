@@ -52,7 +52,7 @@ struct InfoView: View {
     private var screens: some View {
         listing
         .fullScreenCover(isPresented: $bigPhoto) { ZStack { Color.black.ignoresSafeArea(); if let p = photo { ZoomPhoto.Zoom(image: p) { bigPhoto = false }.ignoresSafeArea() } } }
-        .sheet(isPresented: $adding) { AddPeople(hide: Set(group?.members?.map(\.jid) ?? [])) { act("add", members: $0) }.environmentObject(app) }
+        .sheet(isPresented: $adding) { AddPeople(hide: Set(group?.members?.map(\.jid) ?? [])) { act("add", members: $0); if $1 { app.catchUp($0, on: jid) } }.environmentObject(app) }
     }
 
     private var listing: some View {
@@ -198,13 +198,17 @@ struct InfoView: View {
 
 struct AddPeople: View {
     let hide: Set<String>
-    let done: ([String]) -> Void
+    let done: ([String], Bool) -> Void
     @State private var picked: [String] = []
+    @State private var history = false
     @Environment(\.dismiss) var dismiss
     var body: some View {
         NavigationStack {
-            PeoplePicker(picked: $picked, hide: hide).navigationTitle("Add people").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Add") { done(picked); dismiss() }.disabled(picked.isEmpty) } }
+            VStack(spacing: 0) {
+                PeoplePicker(picked: $picked, hide: hide)
+                Toggle(isOn: $history) { VStack(alignment: .leading, spacing: 2) { Text("Send them recent messages"); Text("The last two weeks, up to 100, as a file in your chat with them.").font(.footnote).foregroundStyle(Theme.faint) } }.tint(Theme.accent).padding(14).background(Theme.bar)
+            }.navigationTitle("Add people").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Add") { done(picked, history); dismiss() }.disabled(picked.isEmpty) } }
         }
     }
 }

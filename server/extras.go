@@ -363,6 +363,50 @@ func (a *App) Export(w io.Writer, chat string) error {
 	return b.Flush()
 }
 
+// Recent writes a group's last two weeks, 100 messages at most, to give to
+// someone new. Names are the ones people chose, not the ones in your contacts.
+func (a *App) Recent(w io.Writer, chat string) error {
+	c := a.store.Chat(chat)
+	if c == nil || !c.Group {
+		return errors.New("no such group")
+	}
+	l, err := a.store.Page(chat, 0, 100)
+	if err != nil {
+		return err
+	}
+	from := time.Now().Add(-14 * 24 * time.Hour).UnixMilli()
+	b := bufio.NewWriter(w)
+	fmt.Fprintf(b, "%s\nRecent messages\n\n", a.store.NameOf(chat))
+	for _, m := range slices.Backward(l) {
+		if m.TS < from || m.Kind == "system" || m.ViewOnce || m.Revoked {
+			continue
+		}
+		text := preview(m)
+		for _, x := range m.Mentions {
+			text = replaceMention(text, x, a.store.ownName(x))
+		}
+		name := a.store.ownName(m.Sender)
+		if m.FromMe {
+			name = a.State().Name
+		}
+		fmt.Fprintf(b, "[%s] %s: %s\n", time.UnixMilli(m.TS).Format("2006-01-02 15:04"), name, text)
+	}
+	return b.Flush()
+}
+
+// ownName is what someone calls themself, or their number.
+func (s *Store) ownName(jid string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if c := s.contacts[jid]; c != nil && c.Push != "" {
+		return c.Push
+	}
+	if user, server, _ := strings.Cut(jid, "@"); server == "s.whatsapp.net" {
+		return "+" + user
+	}
+	return "Someone"
+}
+
 // ---- looking after itself ----
 
 type Health struct {

@@ -62,6 +62,9 @@ type Event struct {
 	Going    []string `json:"going,omitempty"`
 	Maybe    []string `json:"maybe,omitempty"`
 	No       []string `json:"no,omitempty"`
+	Guests   bool     `json:"guests,omitempty"` // people may bring someone
+
+	Extra map[string]int `json:"extra,omitempty"` // how many each person brings
 }
 
 // Invite asks you into a group, sent as a message.
@@ -106,6 +109,7 @@ type Poll struct {
 	Options []PollOption `json:"options"`
 	End     int64        `json:"end,omitempty"`  // ms, no votes after this
 	Hide    bool         `json:"hide,omitempty"` // who voted for what stays private
+	Open    bool         `json:"open,omitempty"` // anyone may add an option
 }
 
 type PollOption struct {
@@ -163,11 +167,12 @@ type Chat struct {
 	ReadTS       int64  `json:"readTs,omitempty"`
 	Channel      bool   `json:"channel,omitempty"`
 	Followers    int    `json:"followers,omitempty"`
-	Community    bool   `json:"community,omitempty"` // holds groups, has no messages
-	Parent       string `json:"parent,omitempty"`    // the community this group belongs to
-	News         bool   `json:"news,omitempty"`      // a community's announcements
-	Private      bool   `json:"private,omitempty"`   // behind Face ID on the phone
-	Avatar       string `json:"avatar,omitempty"`    // picture version, changes when the photo does
+	Community    bool   `json:"community,omitempty"`  // holds groups, has no messages
+	Parent       string `json:"parent,omitempty"`     // the community this group belongs to
+	News         bool   `json:"news,omitempty"`       // a community's announcements
+	Private      bool   `json:"private,omitempty"`    // behind Face ID on the phone
+	Highlights   bool   `json:"highlights,omitempty"` // notify only for mentions, replies and contacts
+	Avatar       string `json:"avatar,omitempty"`     // picture version, changes when the photo does
 	Seq          int64  `json:"seq"`
 }
 

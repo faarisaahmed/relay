@@ -1,4 +1,5 @@
 import CoreLocation
+import PDFKit
 import AVFoundation
 import SwiftUI
 import VideoToolbox
@@ -325,14 +326,18 @@ struct Flow {
         check("connected first", await until { chat.loaded && app.connection == .online })
         mark("ready")
         check("notices the bridge is gone", await until(20) { app.connection != .online })
-        let ids = (1...3).map { n -> String in let q = SendRequest(chat: jid, text: "offline \(n)"); app.send(q); return q.id }
+        let ids = (1...5).map { n -> String in let q = SendRequest(chat: jid, text: "offline \(n)"); app.send(q); return q.id }
+        let gone = SendRequest(chat: jid, text: "offline deleted")
+        app.send(gone)
+        if let m = chat.message(gone.id) { app.discard(m) }
         await Preview.wait(1.5)
         check("waiting in the outbox", app.cache.queued().map(\.req.id) == ids, "\(app.cache.queued().count)")
         mark("sent")
         let t = Date()
         check("delivered after reconnecting", await until(30) { app.cache.queued().isEmpty && ids.allSatisfy { (chat.message($0)?.status ?? 0) >= 1 } }, String(format: "%.1f s", Date().timeIntervalSince(t)))
         let l: [Message] = (try? await app.api?.get("messages", ["chat": jid])) ?? []
-        check("once each, in order", l.filter { $0.text?.hasPrefix("offline ") ?? false }.reversed().map(\.id) == ids)
+        check("once each, in order", l.filter { $0.text?.hasPrefix("offline ") ?? false }.reversed().map(\.id) == ids, l.compactMap(\.text).filter { $0.hasPrefix("offline ") }.reversed().joined(separator: ", "))
+        check("a deleted one never goes", !l.contains { $0.id == gone.id })
     }
 }
 
@@ -348,6 +353,76 @@ extension Flow {
         c.raiseHand(true)
         c.cheer("🎉")
         await Preview.wait(0.5)
+    }
+
+    /// Privacy, search by kind, open polls, guests, highlights, scans and codes.
+    func fourth() async {
+        let yard = "120363000000000012@g.us", garden = ChatModel("120363000000000012@g.us", app)
+        _ = await until { garden.loaded }
+        let p: PrivacyInfo? = try? await app.api?.get("privacy")
+        check("privacy settings", p?.settings.count == 8 && p?.settings["last"] == "all")
+        try? await app.api?.act("privacy", ["action": "last", "text": "contacts"])
+        let p2: PrivacyInfo? = try? await app.api?.get("privacy")
+        check("and changing one", p2?.settings["last"] == "contacts")
+
+        func fits(_ m: Message, _ k: String) -> Bool {
+            switch k {
+            case "photos": return m.kind == "image"
+            case "links": return m.body.contains("://")
+            case "docs": return m.kind == "document"
+            default: return m.poll != nil || m.event != nil
+            }
+        }
+        for k in ["photos", "links", "docs", "polls"] {
+            let l: [Message]? = try? await app.api?.get("search", ["q": "", "kind": k])
+            check("search \(k)", l?.isEmpty == false && l!.allSatisfy { fits($0, k) }, "\(l?.count ?? 0)")
+        }
+
+        let poll = SendRequest(chat: yard, poll: Poll(name: "Cake?", options: [.init(name: "Lemon"), .init(name: "Plum")], open: true))
+        app.send(poll)
+        _ = await until { garden.message(poll.id)?.status ?? 0 >= 1 }
+        try? await app.api?.act("poll/add", ["chat": .s(yard), "id": .s(poll.id), "text": "Fig"])
+        check("add a poll option", await until { garden.message(poll.id)?.poll?.options.map(\.name) == ["Lemon", "Plum", "Fig"] })
+
+        let event = SendRequest(chat: yard, event: Event(name: "Supper", start: Int64(Date().timeIntervalSince1970 * 1000) + 86_400_000, guests: true))
+        app.send(event)
+        _ = await until { garden.message(event.id)?.status ?? 0 >= 1 }
+        if let m = garden.message(event.id) { app.rsvp(m, "going", guests: 3) }
+        check("bring guests", await until { garden.message(event.id)?.event?.extra?[app.me] == 3 })
+
+        if let c = app.chats[yard] { app.set(c, "highlights", 1) }
+        check("highlights only", await until { app.chats[yard]?.highlights == true })
+
+        let l: [String: String]? = try? await app.api?.get("contactlink")
+        var read: String?
+        if let link = l?["link"], let code = MyCode.draw(link), let i = CIImage(image: code) {
+            let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 600))
+            let framed = i.transformed(by: CGAffineTransform(translationX: 40, y: 40)).composited(over: white)
+            let found = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: nil)?.features(in: framed) ?? []
+            read = (found.first as? CIQRCodeFeature)?.messageString
+        }
+        check("contact code scans back", read != nil && read == l?["link"], read ?? "nothing")
+
+        let page = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 1700)).image { c in UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 1200, height: 1700)) }
+        let u = DocScanner.pdf([page, page]), doc = u.flatMap { PDFDocument(url: $0) }
+        check("scans become one PDF", doc?.pageCount == 2 && u?.pathExtension == "pdf")
+
+        app.catchUp([jid], on: yard)
+        check("history for new members", await until(12) { let l: [Message]? = try? await app.api?.get("messages", ["chat": jid]); return l?.contains { $0.kind == "document" && $0.media?.file?.hasPrefix("Community garden") == true && $0.status ?? 0 >= 1 } == true })
+
+        Style.shared.prefs.photos = "small"
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 1500, height: 1000)).image { c in UIColor.orange.setFill(); c.fill(CGRect(x: 0, y: 0, width: 1500, height: 1000)) }.jpegData(compressionQuality: 0.9)!
+        let small = await Prepare.photo(big, app.files)
+        Style.shared.prefs.photos = "best"
+        let best = await Prepare.photo(big, app.files)
+        let (a, z) = (small?.size ?? .zero, best?.size ?? .zero)
+        check("photo quality", max(a.width, a.height) == 1600 && max(z.width, z.height) >= 3000, "\(a) \(z)")
+        Style.shared.prefs.photos = "good"
+
+        Style.shared.prefs.loading = "tap"
+        check("photos can wait for a tap", Saver.shared.holdsBack)
+        Style.shared.prefs.loading = "always"
+        check("or not", !Saver.shared.holdsBack)
     }
 
     func more() async {

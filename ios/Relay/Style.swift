@@ -132,6 +132,9 @@ struct Prefs: Codable, Equatable {
     var archivedRow = true
     var folders: [Folder] = []
     var haptics = true
+    var photos = "good"      // small, good or best
+    var loading = "always"   // photos: always, wifi or tap
+    var photoSide: Int { ["small": 1600, "best": 4096][photos] ?? 2560 }
     var hideRead = false
     var hideTyping = false
     var hideOnline = false

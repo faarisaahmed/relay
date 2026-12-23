@@ -25,6 +25,7 @@ struct LiveCall: Codable, Equatable {
     var hand: Bool?
     var waiting: Bool?
     var asking: [String]?
+    var sharing: String? // whose screen is in the picture
 
     var isGroup: Bool { group ?? false }
     var answered: Bool { (since ?? 0) > 0 }
@@ -43,6 +44,7 @@ final class Calls: NSObject, ObservableObject {
     @Published private(set) var ending: String? // why it ended, shown briefly
     @Published var open = false                 // the call screen, or the small bar
     @Published var speaker = false { didSet { if speaker != oldValue { route() } } }
+    @Published private(set) var unanswered: LiveCall? // offers to leave a message
     @Published private(set) var cheers: [Cheer] = [] // reactions floating up
     struct Cheer: Identifiable { let id = UUID(); var who: String; var emoji: String; var x = Double.random(in: 0.15...0.85) }
     let media = CallMedia()
@@ -175,9 +177,11 @@ final class Calls: NSObject, ObservableObject {
         ending = ["declined": c.incoming ? "Call declined" : "They declined", "unanswered": "No answer", "failed": "The call didn't go through", "lost": "The connection was lost", "elsewhere": "Answered on another device"][why] ?? "Call ended"
         call = nil
         if !(open && (c.answered || !c.incoming)) { open = false }
+        unanswered = open && !c.incoming && !c.answered && ["declined", "unanswered"].contains(why) && !c.chat.isEmpty && !c.isGroup ? c : nil
+        let stay: UInt64 = unanswered == nil ? 1_600_000_000 : 9_000_000_000 // long enough to leave a message
         Task {
-            try? await Task.sleep(nanoseconds: 1_600_000_000)
-            if call == nil { open = false; ending = nil }
+            try? await Task.sleep(nanoseconds: stay)
+            if call == nil { open = false; ending = nil; unanswered = nil }
         }
         if UIApplication.shared.applicationState == .background { app.stop() }
     }
@@ -187,6 +191,14 @@ final class Calls: NSObject, ObservableObject {
     func start(_ chat: String, video: Bool) { start(Wanted(chat: chat, video: video)) }
     func start(people: [String], video: Bool) { if people.count == 1 { start(people[0], video: video) } else if !people.isEmpty { start(Wanted(video: video, people: people)) } }
     func join(_ link: String) { start(Wanted(video: link.contains("/video/"), link: link)) }
+
+    /// After a call nobody picked up: opens the chat, recording at once if asked.
+    func leave(_ c: LiveCall?, speak: Bool) {
+        (open, ending, unanswered) = (false, nil, nil)
+        guard let c else { return }
+        app.speakIn = speak ? c.chat : nil
+        app.show(chat: c.chat)
+    }
 
     /// Emoji everyone in the call sees for a moment.
     func cheer(_ emoji: String) { show(emoji, from: app.me); group("react", ["emoji": .s(emoji)]) }
@@ -435,6 +447,8 @@ struct CallScreen: View {
     @EnvironmentObject var app: AppModel
     @State private var last: LiveCall?
     @State private var bare = false // controls hidden during video
+    @State private var zoom = 1.0
+    @GestureState private var pinch = 1.0
     @State private var adding = false
     @State private var picked: [String] = []
     @State private var reacting = false
@@ -447,7 +461,7 @@ struct CallScreen: View {
             ZStack {
                 LinearGradient(colors: [Color(hex: 0x1F3A36), Color(hex: 0x0C1413)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
                 if party(c) { PartyGrid(c: c, media: media).padding(.top, 104).padding(.bottom, 132).onTapGesture { withAnimation { bare.toggle() } } }
-                if calls.call != nil && c.peerVideo && !c.isGroup { PictureView(layer: media.screen).ignoresSafeArea().opacity(media.showing ? 1 : 0).onTapGesture { withAnimation { bare.toggle() } } }
+                if calls.call != nil && c.peerVideo && !c.isGroup { PictureView(layer: media.screen, whole: c.sharing != nil).ignoresSafeArea().scaleEffect(min(max(zoom * pinch, 1), 5)).gesture(MagnificationGesture().updating($pinch) { v, s, _ in s = v }.onEnded { zoom = min(max(zoom * $0, 1), 5) }).opacity(media.showing ? 1 : 0).onTapGesture { withAnimation { bare.toggle() } } }
                 VStack(spacing: 0) {
                     HStack {
                         Button { withAnimation(.easeOut(duration: 0.2)) { calls.open = false } } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 44, height: 44) }.accessibilityLabel("Back to chats").opacity(c.answered || !c.incoming ? 1 : 0)
@@ -465,7 +479,14 @@ struct CallScreen: View {
                     }
                     Spacer()
                     if c.camera && media.filming { HStack { Spacer(); PictureView(layer: media.preview).frame(width: 104, height: 139).background(.black).clipShape(RoundedRectangle(cornerRadius: 14)).shadow(radius: 6).onTapGesture { media.flip() }.accessibilityLabel("Your camera. Tap to switch cameras.") }.padding(.trailing, 18).padding(.bottom, 18) }
-                    if calls.call != nil { if c.incoming && !c.answered { answering(c) } else { controls(c) } }
+                    if calls.call != nil { if c.incoming && !c.answered { answering(c) } else { controls(c) } } else if let u = calls.unanswered {
+                        HStack(spacing: 14) {
+                            round("Voice message", "mic.fill") { calls.leave(u, speak: true) }
+                            round("Message", "text.bubble.fill") { calls.leave(u, speak: false) }
+                            round("Call again", "phone.fill", color: .green) { calls.leave(nil, speak: false); calls.start(u.chat, video: u.video) }
+                            round("Close", "xmark") { calls.leave(nil, speak: false) }
+                        }.padding(.bottom, 20)
+                    }
                 }.padding(.bottom, 26).opacity(bare && video ? 0 : 1)
             }
             .overlay { Cheers(list: calls.cheers) }

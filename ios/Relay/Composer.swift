@@ -48,7 +48,7 @@ struct Composer: View {
     @State private var toAll = false
     struct Timing: Identifiable { let id = UUID(); var go: (Date) -> Void }
 
-    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event, gifs, trip; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event, gifs, trip, scan; var id: String { rawValue } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftKey: String { "draft|" + chat.jid }
@@ -61,7 +61,7 @@ struct Composer: View {
             if rec.active { recordBar } else { inputBar }
         }
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
-        .onAppear { text = UserDefaults.standard.string(forKey: draftKey) ?? "" }
+        .onAppear { text = UserDefaults.standard.string(forKey: draftKey) ?? ""; if app.speakIn == chat.jid { app.speakIn = nil; record() } }
         .onDisappear { if rec.active { _ = rec.finish() }; if chat.editing == nil { UserDefaults.standard.set(trimmed.isEmpty ? nil : text, forKey: draftKey) } }
         .onChange(of: chat.editing) { m in if let m { text = app.readable(m.body, m.mentions); for j in m.mentions ?? [] { picked[bareName(j)] = j }; focus.wrappedValue = true } }
         .onChange(of: chat.reply) { if $0 != nil { focus.wrappedValue = true } }
@@ -83,13 +83,14 @@ struct Composer: View {
                     send(q, kind: "video", file: u) { $0.media = Media(mime: "video/mp4", w: g.w, h: g.h, gif: true) }
                 }
                 case .trip: ArrivalMaker(chat: chat.jid)
+                case .scan: DocScanner { if let u = $0 { add(files: [u]) } }.ignoresSafeArea()
                 case .stickers: Stickers(chat: chat.jid) { s in
                     let q = SendRequest(chat: chat.jid, forward: Ref(chat: s.chat, id: s.id), plain: true)
                     app.files.copy(s, to: chat.jid, id: q.id)
                     send(q, kind: "sticker") { $0.media = s.media }
                 } make: { add(sticker: $0) }
                 }
-            }.environmentObject(app)
+            }.environmentObject(app).tint(Theme.accent)
         }
         .fullScreenCover(isPresented: Binding(get: { !drafts.isEmpty }, set: { if !$0 { drafts = [] } })) {
             DraftView(drafts: drafts, title: app.title(chat.jid)) { list, caption in sendDrafts(list, caption) } more: { sendDrafts($0, $1, once: $2, at: $3) }.environmentObject(app)
@@ -110,6 +111,7 @@ struct Composer: View {
                 Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
                 Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") }
                 }
+                if DocScanner.works { Button { sheet = .scan } label: { Label("Scan a document", systemImage: "doc.viewfinder") } }
                 Button { sheet = .gifs } label: { Label("GIF", systemImage: "sparkles.rectangle.stack") }
                 Button { sheet = .trip } label: { Label("Tell them when I arrive", systemImage: "location.circle") }
                 Button { sheet = .poll } label: { Label("Poll", systemImage: "chart.bar.xaxis") }
@@ -382,10 +384,11 @@ enum Prepare {
     }
 
     static func photo(_ b: Data, _ files: Files) async -> Draft? {
-        await Task.detached(priority: .userInitiated) {
+        let side = await MainActor.run { Style.shared.prefs.photoSide }
+        return await Task.detached(priority: .userInitiated) {
             let u = files.newOutgoing("jpg")
             guard let s = CGImageSourceCreateWithData(b as CFData, nil),
-                  let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2560] as [CFString: Any] as CFDictionary) else { return nil }
+                  let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side] as [CFString: Any] as CFDictionary) else { return nil }
             let i = UIImage(cgImage: c)
             guard let j = i.jpegData(compressionQuality: 0.82), (try? j.write(to: u)) != nil else { return nil } // also drops location data
             return Draft(kind: "image", url: u, name: "Photo.jpg", mime: "image/jpeg", size: i.size, thumb: i.preparingThumbnail(of: CGSize(width: 900, height: 900 * i.size.height / i.size.width)))
@@ -394,8 +397,9 @@ enum Prepare {
 
     static func video(_ from: URL, _ files: Files) async -> Draft? {
         defer { try? FileManager.default.removeItem(at: from) }
+        let side = await MainActor.run { Style.shared.prefs.photoSide }
         let a = AVURLAsset(url: from), u = files.newOutgoing("mp4")
-        guard let e = AVAssetExportSession(asset: a, presetName: AVAssetExportPreset1280x720) else { return nil }
+        guard let e = AVAssetExportSession(asset: a, presetName: side > 3000 ? AVAssetExportPreset1920x1080 : side < 2000 ? AVAssetExportPreset960x540 : AVAssetExportPreset1280x720) else { return nil }
         e.outputURL = u
         e.outputFileType = .mp4
         e.shouldOptimizeForNetworkUse = true
@@ -525,6 +529,7 @@ struct PollMaker: View {
     @State private var multi = false
     @State private var hide = false
     @State private var ends = false
+    @State private var open = false
     @State private var end = Date().addingTimeInterval(86400)
     @Environment(\.dismiss) var dismiss
     private var filled: [String] { var s: [String] = []; for o in options.map({ $0.trimmingCharacters(in: .whitespaces) }) where !o.isEmpty && !s.contains(o) { s.append(o) }; return s }
@@ -537,6 +542,7 @@ struct PollMaker: View {
                 }
                 Section {
                     Toggle("Allow several answers", isOn: $multi)
+                    Toggle("Others can add options", isOn: $open)
                     Toggle("Hide who voted for what", isOn: $hide)
                     Toggle("Close voting at a set time", isOn: $ends.animation())
                     if ends { DatePicker("Closes", selection: $end, in: Date()...) }
@@ -545,7 +551,7 @@ struct PollMaker: View {
             .navigationTitle("New poll").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) }, end: ends ? Int64(end.timeIntervalSince1970) * 1000 : nil, hide: hide ? true : nil)); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) }, end: ends ? Int64(end.timeIntervalSince1970) * 1000 : nil, hide: hide, open: open ? true : nil)); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
         }
     }
@@ -615,7 +621,7 @@ struct Stickers: View {
                 ToolbarItem(placement: .primaryAction) { Button { writing = true } label: { Image(systemName: "textformat") }.accessibilityLabel("Make a sticker from text") }
                 ToolbarItem(placement: .primaryAction) { PhotosPicker(selection: $photo, matching: .images) { Label("Make a sticker", systemImage: "plus") } }
             }
-            .onChange(of: photo) { p in Task { if let b = try? await p?.loadTransferable(type: Data.self) { make(b); dismiss() } } }
+            .onChange(of: photo) { p in Task { if let b = try? await p?.loadTransferable(type: Data.self) { make(await Cutout.lift(b)); dismiss() } } }
             .task { list = (try? await app.api?.get("stickers")) ?? [] }
             .alert("Sticker text", isPresented: $writing) { TextField("A word or two", text: $words); Button("Send") { if let b = TextSticker.draw(words, Style.shared.look.light.accent) { make(b); dismiss() } }; Button("Cancel", role: .cancel) {} }
         }.presentationDetents([.medium, .large])

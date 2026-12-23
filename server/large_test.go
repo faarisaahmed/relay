@@ -65,8 +65,8 @@ func TestLargeHistory(t *testing.T) {
 	})
 	seq, ep := s.Seq()
 	check("catch up", 30*time.Millisecond, func(int) error { _, err := s.Since(max(seq, 1), ep); return err })
-	check("rare search", 150*time.Millisecond, func(i int) error { _, err := s.Search("dinner tomorrow late", who(i)); return err })
-	check("common search", 400*time.Millisecond, func(i int) error { _, err := s.Search(words[i%len(words)][:3], ""); return err })
+	check("rare search", 150*time.Millisecond, func(i int) error { _, err := s.Search("dinner tomorrow late", who(i), ""); return err })
+	check("common search", 400*time.Millisecond, func(i int) error { _, err := s.Search(words[i%len(words)][:3], "", ""); return err })
 	check("gallery", 50*time.Millisecond, func(i int) error { _, err := s.Gallery(who(i), "links", 0); return err })
 	check("new message", 50*time.Millisecond, func(i int) error {
 		return s.Update(false, func(tx *Tx) {

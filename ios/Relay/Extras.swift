@@ -394,6 +394,7 @@ struct ProfileView: View {
             Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name") } footer: { Text("People you message see this if they haven't saved your number.") }
             Section("About") { HStack { TextField("About", text: $about, axis: .vertical); if about != was { Button("Save") { save("about", about); was = about }.buttonStyle(.borderless) } } }
             UsernameSection()
+            Section { NavigationLink { MyCode() } label: { Label("My contact code", systemImage: "qrcode") } }
             Section { LabeledContent("Number", value: AppModel.phone(String(app.me.prefix { $0 != "@" }))) }
         }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .task { name = app.state?.name ?? ""; if let p: Person = try? await app.api?.get("person", ["jid": app.me]) { about = p.about ?? ""; was = about } }

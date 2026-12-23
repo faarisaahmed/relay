@@ -16,7 +16,7 @@ Your WhatsApp chats on an iPhone, through a Mac that stays on. The Mac is a link
 
 ## Put the app on the iPhone
 
-Building needs a current Xcode, which doesn't run on macOS 13. Two ways:
+Two ways:
 
 **A. Build on GitHub, sign here.** `.github/workflows/build.yml` produces an unsigned `Relay.ipa`. Then, at developer.apple.com/account:
 
@@ -31,21 +31,24 @@ Plug the phone in and run:
 
 iPhone will ask for Developer Mode (Settings > Privacy & Security). The app works until the profile expires; make a new one and run this again.
 
-**B. On a Mac with a current Xcode.** Put your bundle ID and team in `ios/Signing.xcconfig`, open `ios/Relay.xcodeproj` and press Run.
+**B. With Xcode.** It has to be a version that knows your iPhone's iOS. Put your bundle ID and team in `ios/Signing.xcconfig`, open `ios/Relay.xcodeproj` and press Run.
 
 ## What it does
 
-- **Chats:** text, photos, videos, voice messages, documents, stickers (also from text or a photo), locations, contacts, polls, events, replies, reactions, edits, deleting for everyone, forwarding, stars, pins, search, disappearing messages.
+- **Chats:** text, photos, videos, voice messages, documents (also scanned with the camera), GIFs, stickers (also from text or a photo), locations, contacts, polls, events, replies, reactions, edits, deleting for everyone, forwarding, stars, pins, disappearing messages, and search by words, photos, links, documents and more.
 - **Communities:** their own tab with announcements and groups. Join a group, reply to announcements in a thread, create a community, add or take out groups, manage members and invitations.
-- **Groups:** @all, member tags, events with replies, polls that close or hide votes, pinned messages, join requests, invitations you can look at before joining, group photo and permissions.
-- **Calls:** voice and video, through the iPhone's own call screen. Group calls are voice only.
-- **Updates tab:** post text, photo and video statuses, see who viewed them, and follow channels.
+- **Groups:** @all, member tags, events with replies and guests, polls that close, hide votes or take new options, pinned messages, join requests, invitations you can look at before joining, group photo and permissions.
+- **Calls:** voice and video, alone or in groups, through the iPhone's own call screen. Raise a hand, react, add people, make call links, and leave a message when nobody picks up. The Calls tab has your history.
+- **People:** find someone by @username, set your own, share a contact code, ask Meta AI, and make broadcast lists. A card shows what's known about strangers before you answer them.
+- **Privacy:** WhatsApp's own settings (last seen, photo, groups, whose calls ring and so on) and your blocked list. Notifications can be limited to highlights in any chat.
+- **Updates tab:** post text, photo and video statuses, see who viewed them, and search for channels to follow.
 - **View-once:** send photos, videos and voice messages that open one time.
 
 And some things of its own:
 
 - **Catch up:** mentions, announcements, events, open polls and unanswered questions from every chat on one screen.
 - **Send later:** hold the send button. The Mac sends it, even with the phone off. If the Mac was off for more than 6 hours, it tells you instead of sending late.
+- **Tell them when I arrive:** pick a place, and Relay sends your message when you get there. It can also send where you are every 10 to 30 minutes on the way.
 - **Remind me** about any message, **voice messages as text** (on the phone itself), **quick replies** with `/`, private notes on people, locked chats.
 - **Backups:** the Mac keeps the last three days' copies in `~/Library/Application Support/Relay/backups`, and any chat can be exported as text.
 
@@ -64,6 +67,10 @@ For one chat, open its details to set a wallpaper or a name only you see.
 
 Install Tailscale on the Mac and the iPhone, then run `./relay.sh start`. Open the app once at home so it learns the new address. Any other route works too: set `"publicURL"` in the config file to its https address.
 
+## GIF search
+
+WhatsApp's own GIF search isn't open to other apps, so this uses GIPHY with a free key of yours. The app asks for it the first time you open GIFs. The Mac does the searching. GIPHY's starter key allows [100 searches an hour](https://support.giphy.com/hc/en-us/articles/360035527611-What-is-the-beta-key-What-can-I-do-with-the-beta-key).
+
 ## Notifications and calls when the app is closed
 
 These need a paid Apple developer account. At developer.apple.com, make a key with Apple Push Notifications enabled and download the `.p8` file. Your team ID is under Membership details. Then run:
@@ -80,12 +87,14 @@ If WhatsApp says your iPhone needs an iOS update, take it seriously: old version
 
 ## Limits
 
-- Calls are new and rely on a reverse-engineered library. Group calls have sound only, and calls need the app to be open unless you set up notifications.
-- Channels are followed by link; there's no directory to search.
+- Calls are new and rely on a reverse-engineered library. They need the app to be open unless you set up notifications.
 - View-once messages you receive usually [open only on the main phone](https://faq.whatsapp.com/578442220724722/), because WhatsApp doesn't send them to linked devices. If one does arrive, Relay shows it once and erases it.
 - The Mac has to be on, awake and online. Messages wait at WhatsApp until it's back.
-- No live location sharing, group video calls, GIF search, broadcast lists or Meta AI.
-- Communities, events, pins, tags and polls that close were built from other open-source clients' formats and tested with made-up chats, not yet on a real account.
+- WhatsApp doesn't give linked devices the moving live-location map. Relay can send your position every few minutes instead.
+- Broadcast lists send each person a separate message, 50 people at most.
+- In calls you can see a screen someone shares, but not share yours.
+- New group members get earlier messages as a text file from you, not inside the group.
+- Communities, events, pins, tags, polls that close or take new options, usernames, channel search, group video and call links were built from other open-source clients' formats and tested with made-up chats, not yet on a real account.
 - This is an unofficial client. WhatsApp's terms don't allow those, and accounts can be restricted for it. Backups save your messages, not the account.
 - The pairing code gives full access to your chats. Unlinking from the app's Settings erases the Mac's copy.
 
@@ -93,6 +102,8 @@ If WhatsApp says your iPhone needs an iOS update, take it seriously: old version
 
     cd server && go test -tags sqlite_fts5 .                                   # add RELAY_LARGE=1 -run Large -v for timings
     cd server && go run -tags sqlite_fts5 . -dir /tmp/demo -demo run           # made-up chats
-    ios/preview.sh /tmp/preview                                                # runs the iPhone app on this Mac, without Xcode
+    ios/preview.sh /tmp/relay/app                                             # the iPhone app for the simulator, with its checks
+    (cd server && go build -tags sqlite_fts5 -o /tmp/relay/relay .)
+    ios/check.sh /tmp/relay groups flow,custom updates calls more fourth offline   # runs them; needs Xcode
 
 After adding a Swift file, regenerate the project with XcodeGen (`cd ios && xcodegen`).

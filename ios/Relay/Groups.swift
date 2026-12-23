@@ -295,9 +295,13 @@ struct EventView: View {
                 if let l = e.link, let u = URL(string: l), u.scheme == "https" { Link("Join online", destination: u).font(.subheadline.weight(.semibold)).foregroundStyle(tint) }
                 if gone { Text("Canceled").font(.footnote.weight(.semibold)).foregroundStyle(.red) } else if !over {
                     HStack(spacing: 6) { answer("Going", "going", mine); answer("Maybe", "maybe", mine); answer("Can't", "no", mine) }
+                    if e.guests ?? false, ["going", "maybe"].contains(mine) {
+                        let k = e.extra?[app.me] ?? 0
+                        Stepper(value: Binding(get: { k }, set: { app.rsvp(m, mine, guests: $0) }), in: 0...10) { Text(k == 0 ? "Bringing anyone?" : "Bringing \(k)").font(.footnote).foregroundStyle(faint) }
+                    }
                 }
                 HStack(spacing: 12) {
-                    let n = (e.going ?? []).count, k = (e.maybe ?? []).count
+                    let n = (e.going ?? []).reduce(0) { $0 + 1 + (e.extra?[$1] ?? 0) }, k = (e.maybe ?? []).count
                     Button { people = true } label: { Text(n + k == 0 ? "No replies yet" : "\(n) going" + (k > 0 ? ", \(k) maybe" : "")) }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint).disabled(n + k + (e.no ?? []).count == 0)
                     if !gone && !over { Button { adding = true } label: { Image(systemName: "calendar.badge.plus") }.buttonStyle(.borderless).foregroundStyle(tint).accessibilityLabel("Add to calendar") }
                     Spacer()
@@ -322,13 +326,13 @@ struct EventView: View {
     }
 
     private func answer(_ t: String, _ a: String, _ mine: String) -> some View {
-        Button { Haptic.pick(); app.rsvp(m, a) } label: {
+        Button { Haptic.pick(); app.rsvp(m, a, guests: m.event?.extra?[app.me] ?? 0) } label: {
             Text(t).font(.footnote.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 7).foregroundStyle(mine == a ? ink?.onAccent ?? Theme.onAccent : tint).background(mine == a ? tint : tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
         }.buttonStyle(.plain).accessibilityAddTraits(mine == a ? .isSelected : [])
     }
 
     @ViewBuilder private func group(_ t: String, _ l: [String]?) -> some View {
-        if let l, !l.isEmpty { Section("\(t) (\(l.count))") { ForEach(l, id: \.self) { v in HStack { Avatar(jid: v, size: 34); Text(app.name(v)) } } } }
+        if let l, !l.isEmpty { Section("\(t) (\(l.count))") { ForEach(l, id: \.self) { v in HStack { Avatar(jid: v, size: 34); Text(app.name(v)); if let x = m.event?.extra?[v] { Spacer(); Text("+\(x)").foregroundStyle(Theme.faint) } } } } }
     }
 }
 
@@ -361,6 +365,9 @@ struct EventMaker: View {
     @State private var link = ""
     @State private var start = Calendar.current.date(bySetting: .minute, value: 0, of: Date().addingTimeInterval(3600)) ?? Date()
     @State private var ends = false
+    @State private var guests = false
+    @State private var linking = false
+    @EnvironmentObject var app: AppModel
     @State private var end = Date()
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -372,7 +379,10 @@ struct EventMaker: View {
                     Toggle("Set an end time", isOn: $ends.animation()).onChange(of: ends) { if $0 { end = start.addingTimeInterval(3600) } }
                     if ends { DatePicker("Ends", selection: $end, in: start...) }
                 }
-                Section { TextField("Place", text: $place); TextField("Link to join online", text: $link).textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled() }
+                Section { TextField("Place", text: $place); TextField("Link to join online", text: $link).textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                    if link.isEmpty { Button { addCall() } label: { HStack { Label("Add a WhatsApp call", systemImage: "video"); if linking { Spacer(); ProgressView() } } }.disabled(linking) }
+                }
+                Section { Toggle("People can bring guests", isOn: $guests) }
             }.tint(Theme.accent)
             .navigationTitle("New event").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -381,9 +391,16 @@ struct EventMaker: View {
             }
         }
     }
+    private func addCall() {
+        linking = true
+        Task {
+            defer { linking = false }
+            do { let r: [String: String] = try await app.api?.post("call/link", ["on": true]) ?? [:]; link = r["link"] ?? "" } catch { app.toast = error.localizedDescription }
+        }
+    }
     private func send() {
         func some(_ s: String) -> String? { let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
-        done(Event(name: some(name) ?? "", desc: some(desc), start: Int64(start.timeIntervalSince1970) * 1000, end: ends && end > start ? Int64(end.timeIntervalSince1970) * 1000 : nil, place: some(place), link: some(link)))
+        done(Event(name: some(name) ?? "", desc: some(desc), start: Int64(start.timeIntervalSince1970) * 1000, end: ends && end > start ? Int64(end.timeIntervalSince1970) * 1000 : nil, place: some(place), link: some(link), guests: guests))
         dismiss()
     }
 }
@@ -471,7 +488,7 @@ struct AlbumTile: View {
 // MARK: actions
 
 extension AppModel {
-    func rsvp(_ m: Message, _ answer: String) { run { try await $0.act("rsvp", ["chat": .s(m.chat), "id": .s(m.id), "action": .s(answer)]) } }
+    func rsvp(_ m: Message, _ answer: String, guests: Int = 0) { run { try await $0.act("rsvp", ["chat": .s(m.chat), "id": .s(m.id), "action": .s(answer), "value": .i(Int64(guests))]) } }
     func pin(_ m: Message, days: Int64) { run { try await $0.act("pin", ["chat": .s(m.chat), "id": .s(m.id), "value": .i(days * 86400)]) } }
 }
 

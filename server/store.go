@@ -774,16 +774,25 @@ func (s *Store) Gallery(chat, tab string, before int64) ([]*Message, error) {
 }
 
 // Search matches every word as a prefix, newest first.
-func (s *Store) Search(q, chat string) ([]*Message, error) {
+func (s *Store) Search(q, chat, kind string) ([]*Message, error) {
 	var terms []string
 	for _, w := range strings.Fields(q) {
 		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
 	}
-	if len(terms) == 0 {
+	only := map[string]string{"photos": `kind='image'`, "videos": `kind='video'`, "docs": `kind='document'`, "voice": `kind IN ('voice','audio')`, "polls": `kind IN ('poll','event')`,
+		"links": `kind='text' AND (doc LIKE '%http://%' OR doc LIKE '%https://%')`}[kind]
+	if len(terms) == 0 && only == "" {
 		return []*Message{}, nil
 	}
-	return queryMessages(s.db, `SELECT doc FROM messages WHERE rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?) AND (?='' OR chat=?) AND chat<>'status@broadcast' AND instr(chat,'/')=0 AND (?<>'' OR chat NOT IN (SELECT jid FROM chats WHERE json_extract(doc,'$.private'))) ORDER BY ts DESC LIMIT 200`,
-		strings.Join(terms, " "), chat, chat, chat)
+	where, args := "1", []any{}
+	if len(terms) > 0 {
+		where, args = `rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?)`, []any{strings.Join(terms, " ")}
+	}
+	if only != "" {
+		where += " AND " + only
+	}
+	return queryMessages(s.db, `SELECT doc FROM messages WHERE `+where+` AND (?='' OR chat=?) AND chat<>'status@broadcast' AND instr(chat,'/')=0 AND (?<>'' OR chat NOT IN (SELECT jid FROM chats WHERE json_extract(doc,'$.private'))) ORDER BY ts DESC LIMIT 200`,
+		append(args, chat, chat, chat)...)
 }
 
 // Post finds a channel post by its number.

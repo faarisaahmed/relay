@@ -157,7 +157,7 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 		}
 	case pollOf(m) != nil:
 		x := pollOf(m)
-		out.Kind, out.Poll = "poll", &Poll{Name: x.GetName(), Multi: x.GetSelectableOptionsCount() != 1, End: toMS(x.GetEndTime()), Hide: x.GetHideParticipantName()}
+		out.Kind, out.Poll = "poll", &Poll{Name: x.GetName(), Multi: x.GetSelectableOptionsCount() != 1, End: toMS(x.GetEndTime()), Open: x.GetAllowAddOption(), Hide: x.GetHideParticipantName()}
 		for _, o := range x.GetOptions() {
 			out.Poll.Options = append(out.Poll.Options, PollOption{Name: o.GetOptionName()})
 		}
@@ -168,7 +168,7 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 	case m.GetEventMessage() != nil:
 		x := m.GetEventMessage()
 		out.Kind = "event"
-		out.Event = &Event{Name: x.GetName(), Desc: x.GetDescription(), Start: toMS(x.GetStartTime()), End: toMS(x.GetEndTime()), Link: x.GetJoinLink(), Canceled: x.GetIsCanceled(),
+		out.Event = &Event{Name: x.GetName(), Desc: x.GetDescription(), Start: toMS(x.GetStartTime()), End: toMS(x.GetEndTime()), Link: x.GetJoinLink(), Canceled: x.GetIsCanceled(), Guests: x.GetExtraGuestsAllowed(),
 			Place: join(x.GetLocation().GetName(), x.GetLocation().GetAddress())}
 	case m.GetTemplateMessage() != nil:
 		t := m.GetTemplateMessage().GetHydratedTemplate()

@@ -435,6 +435,7 @@ final class PictureDecoder {
 /// Puts a video layer on screen and keeps it the right size, turned or not.
 struct PictureView: UIViewRepresentable {
     let layer: CALayer
+    var whole = false // a shared screen is shown without cropping
     final class Holder: UIView {
         var content: CALayer? { didSet { oldValue?.removeFromSuperlayer(); if let c = content { layer.addSublayer(c) } } }
         override func layoutSubviews() {
@@ -448,6 +449,7 @@ struct PictureView: UIViewRepresentable {
             CATransaction.commit()
         }
     }
-    func makeUIView(context: Context) -> Holder { let v = Holder(); v.content = layer; v.clipsToBounds = true; return v }
-    func updateUIView(_ v: Holder, context: Context) { if v.content !== layer { v.content = layer } }
+    func makeUIView(context: Context) -> Holder { let v = Holder(); v.content = layer; v.clipsToBounds = true; fit(); return v }
+    func updateUIView(_ v: Holder, context: Context) { if v.content !== layer { v.content = layer }; fit() }
+    private func fit() { if let l = layer as? AVSampleBufferDisplayLayer { let g: AVLayerVideoGravity = whole ? .resizeAspect : .resizeAspectFill; if l.videoGravity != g { l.videoGravity = g } } }
 }

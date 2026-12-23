@@ -145,7 +145,7 @@ func TestEditRevokeReact(t *testing.T) {
 	if m := get("MSG00001"); len(m.Reactions) != 0 {
 		t.Fatalf("%+v", m.Reactions)
 	}
-	search := func(q string) int { return len(must(a.store.Search(q, ""))(t)) }
+	search := func(q string) int { return len(must(a.store.Search(q, "", ""))(t)) }
 	if search("secret") != 0 || search("publ") != 1 {
 		t.Fatal("search doesn't follow edits")
 	}
@@ -365,7 +365,7 @@ func TestAPISendIsLiveAndIdempotent(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 	call[Message](p, "POST", "/v1/send", req) // the reply got lost, so the phone tries again
-	if got := must(a.store.Search("hello from the test", chat))(t); len(got) != 1 {
+	if got := must(a.store.Search("hello from the test", chat, ""))(t); len(got) != 1 {
 		t.Fatalf("sent %d times", len(got))
 	}
 	seen, typing, echo := 0, false, false

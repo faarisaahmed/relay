@@ -14,6 +14,7 @@ struct RelayApp: App {
     var body: some Scene {
         WindowGroup {
             Root().environmentObject(app).tint(Theme.accent).fontDesign(Theme.design)
+                .onAppear { if UIApplication.shared.applicationState != .background { app.start() } } // a system prompt can keep it "inactive" for as long as it's up
                 .preferredColorScheme(["light": .light, "dark": .dark][style.prefs.mode])
                 #if PREVIEW
                 .task { await Task { await Preview.run(app) }.value } // its own task, so covering this view doesn't cancel it
@@ -27,7 +28,7 @@ struct RelayApp: App {
         }
         .onChange(of: phase) { p in
             switch p {
-            case .active: app.start()
+            case .active, .inactive: app.start()
             case .background:
                 if lock { locked = true }
                 if Calls.shared.call == nil { app.stop() } // so the Mac knows to send notifications
@@ -129,7 +130,6 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])
-        c.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
         return true
     }
 

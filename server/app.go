@@ -43,7 +43,8 @@ type App struct {
 	phone *Phone
 	demo  bool
 
-	demoName string     // the made-up account's username
+	demoName string // the made-up account's username
+	demoPriv map[string]string
 	gifMu    sync.Mutex // guards cfg.Giphy
 
 	container *sqlstore.Container

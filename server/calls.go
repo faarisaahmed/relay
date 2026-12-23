@@ -49,6 +49,7 @@ type PhoneCall struct {
 	Title   string   `json:"title,omitempty"` // for calls that belong to no chat
 	Link    string   `json:"link,omitempty"`
 	People  []Talker `json:"people,omitempty"`
+	Sharing string   `json:"sharing,omitempty"` // whose screen is in the picture
 	Hand    bool     `json:"hand,omitempty"`    // yours is up
 	Waiting bool     `json:"waiting,omitempty"` // someone has to let you in
 	Asking  []string `json:"asking,omitempty"`  // waiting for you to let them in
@@ -236,6 +237,10 @@ func (p *Phone) wire(l *waLine) {
 		}
 	})
 	c.OnMuteState(func(on bool) { p.change(id, func(c *PhoneCall) { c.PeerMuted = on }) })
+	c.OnScreenShare(func(s meowcaller.ScreenShareState) {
+		who := p.whoIs(types.EmptyJID, s.Participant)
+		p.change(id, func(c *PhoneCall) { c.Sharing = pick(s.Active, who, pick(c.Sharing == who, "", c.Sharing)) })
+	})
 	c.OnVideoState(func(s meowcaller.VideoState) {
 		if s.Upgrade { // they turned their camera on; seeing it doesn't turn ours on
 			l.video.Store(true)

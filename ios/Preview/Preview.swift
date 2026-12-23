@@ -8,6 +8,7 @@ enum Preview {
     static func run(_ app: AppModel) async {
         guard !started else { return } // the main view appears again after every full-screen page
         started = true
+        setvbuf(stdout, nil, _IOLBF, 0) // so a run that is cut off still shows what happened
         guard let dir = ProcessInfo.processInfo.environment["RELAY_SNAP"] else { return }
         Style.shared.look = Look(); Style.shared.prefs = Prefs()
         let steps = (ProcessInfo.processInfo.environment["RELAY_STEPS"] ?? "list").split(separator: ",").map(String.init)
@@ -46,7 +47,9 @@ enum Preview {
             case "newsinfo": app.tab = 1; app.updates = [.info(p[1])]
             case "calls2": app.tab = 4
             case "broadcast": Style.shared.prefs.broadcasts = [Broadcast(name: "Neighbours", people: ["15550100000@s.whatsapp.net", "15550100001@s.whatsapp.net", "15550100002@s.whatsapp.net"])]; app.tab = 0; app.path = [.broadcasts]
+            case "nobody": Calls.shared.start("15550100002@s.whatsapp.net", video: false); await wait(0.4); if var c = Calls.shared.call { c.phase = "ended"; c.reason = "unanswered"; Calls.shared.update(c) }
             case "party": await Flow(app).party()
+            case "fourth": await Flow(app).fourth(); continue
             case "more": await Flow(app).more(); continue
             case "groups": await Flow(app).groups(); continue
             case "place": app.tab = 3; app.places = [.community(p[1])]
@@ -114,6 +117,7 @@ enum Preview {
         case "mystatus": v = AnyView(StatusPreview())
         case "join": v = AnyView(InviteSheet(ref: .init(code: "x")))
         case "once": v = AnyView(OnceView(m: onceShown!))
+        case "code": v = AnyView(MyCode())
         case "gifs": v = AnyView(GifPicker { _, _ in })
         case "trip": v = AnyView(ArrivalMaker(chat: "15550100000@s.whatsapp.net"))
         case "follow2": v = AnyView(FollowChannel())

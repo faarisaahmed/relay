@@ -301,17 +301,19 @@ struct ChatSearch: View {
     @Environment(\.dismiss) var dismiss
     @State private var q = ""
     @State private var found: [Message] = []
+    @State private var kind = ""
     @State private var day = Date()
     var body: some View {
         NavigationStack {
             List(found) { m in Button { dismiss(); chat.go(to: m.id) } label: { FoundRow(m: m, title: app.name(m.sender)) }.buttonStyle(.plain) }
-                .listStyle(.plain).overlay { if found.isEmpty && q.count > 1 { Text("Nothing found").foregroundStyle(Theme.faint) } }
-                .safeAreaInset(edge: .bottom) { if q.isEmpty { HStack { DatePicker("Go to a day", selection: $day, in: ...Date(), displayedComponents: .date); Button("Go", action: jump).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.padding(14).background(Theme.bar) } }
+                .listStyle(.plain).overlay { if found.isEmpty && (q.count > 1 || !kind.isEmpty) { Text("Nothing found").foregroundStyle(Theme.faint) } }
+                .safeAreaInset(edge: .top) { KindChips(kind: $kind).padding(.vertical, 8).background(.bar) }
+                .safeAreaInset(edge: .bottom) { if q.isEmpty && kind.isEmpty { HStack { DatePicker("Go to a day", selection: $day, in: ...Date(), displayedComponents: .date); Button("Go", action: jump).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.padding(14).background(Theme.bar) } }
                 .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(app.title(chat.jid))")
-                .task(id: q) {
+                .task(id: q + "|" + kind) {
                     try? await Task.sleep(nanoseconds: 180_000_000)
-                    guard !Task.isCancelled, q.count > 1 else { found = []; return }
-                    if let r: [Message] = try? await app.api?.get("search", ["q": q, "chat": chat.jid]), !Task.isCancelled { found = r }
+                    guard !Task.isCancelled, q.count > 1 || !kind.isEmpty else { found = []; return }
+                    if let r: [Message] = try? await app.api?.get("search", ["q": q, "chat": chat.jid, "kind": kind]), !Task.isCancelled { found = r }
                 }
                 .navigationTitle("Search").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
         }

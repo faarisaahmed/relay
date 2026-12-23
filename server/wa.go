@@ -532,6 +532,9 @@ func (a *App) onCall(c types.BasicCallMeta, video bool) {
 	isNew := false
 	m := &Message{ID: "call-" + c.CallID, Chat: chat, Sender: from, TS: c.Timestamp.UnixMilli(), Kind: "system", Text: text}
 	a.update(false, func(t *Tx) { isNew = t.Insert(&Row{Msg: m, SenderRaw: from, ChatRaw: chat}) })
+	if isNew && a.hushed(from) { // it stays in the chat and the list of calls
+		return
+	}
 	if isNew && time.Since(c.Timestamp) < time.Minute && !a.phone.expect(c.CallID, m, video) {
 		a.notify(m)
 	}
@@ -595,6 +598,10 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 	if m.GetSecretEncryptedMessage() != nil {
 		target := m.GetSecretEncryptedMessage().GetTargetMessageKey().GetID()
 		if dec, err := cli.DecryptSecretEncryptedMessage(a.ctx, e); err == nil {
+			if p := unwrap(dec).GetPollAddOptionMessage(); p != nil {
+				addOption(t, chat, target, strings.TrimSpace(p.GetAddOption().GetOptionName()))
+				return nil
+			}
 			if inner := unwrap(dec).GetProtocolMessage().GetEditedMessage(); inner != nil {
 				dec = inner
 			}
@@ -787,7 +794,7 @@ func (a *App) edit(t *Tx, chat, by, id string, content *waE2E.Message) {
 	// An edit only carries the new text, so keep the original attachment.
 	r.Msg.Text, r.Msg.Mentions, r.Msg.Edited = n.Text, n.Mentions, true
 	if x, old := n.Event, r.Msg.Event; x != nil && old != nil {
-		x.Going, x.Maybe, x.No = old.Going, old.Maybe, old.No
+		x.Going, x.Maybe, x.No, x.Extra = old.Going, old.Maybe, old.No, old.Extra
 		r.Msg.Event = x
 	}
 	if r.Msg.Kind == "text" {

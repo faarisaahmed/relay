@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published var tab = 0
     @Published var toast: String?
     @Published var invitation: InviteRef?
+    var speakIn: String? // start recording when this chat opens
     @Published var recents: [Route] = [] // the Calls tab
     @Published var shared: ChatView.Doc? // a file opened from another app
     var carry: Message? // quoted when the next chat opens, for private replies
@@ -183,6 +184,7 @@ final class AppModel: ObservableObject {
             connection = .online
             flushOutbox()
             for w in open.values { w.chat?.connected() }
+            askToNotify()
             registerForPush()
             Calls.shared.register()
             MacWatch.seen()
@@ -428,14 +430,22 @@ final class AppModel: ObservableObject {
         let bg = Background("send")
         lanes[lane] = Task {
             await prior?.value
-            await deliver(o)
+            // With no connection this waits its turn here, so nothing written
+            // later can overtake it. A message deleted meanwhile isn't sent.
+            var wait = 0.3
+            while cache.holds(o.req.id), await !deliver(o) {
+                bg.end()
+                repeat { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) } while connection != .online && cache.holds(o.req.id)
+                wait = min(wait * 1.6, 5)
+            }
             sending.remove(o.req.id)
             bg.end()
         }
     }
 
-    private func deliver(_ o: Cache.Outgoing) async {
-        guard let api else { return }
+    /// False if there was no connection, and it should be tried again.
+    private func deliver(_ o: Cache.Outgoing) async -> Bool {
+        guard let api else { return false }
         do {
             let m: Message
             if let f = o.file {
@@ -453,7 +463,8 @@ final class AppModel: ObservableObject {
             cache.unqueue(o.req.id)
             toast = why
             await fail(o)
-        } catch {} // no connection: stays queued and goes out on reconnect
+        } catch { return false }
+        return true
     }
 
     /// The live update usually lands first and is newer, so never step back.
@@ -530,6 +541,13 @@ final class AppModel: ObservableObject {
 
     func summary(_ m: Message) -> String {
         describe(kind: m.kind, text: m.kind == "system" ? systemText(m.body) : m.poll?.name ?? m.event?.name ?? m.invite?.name ?? (m.once ? "View-once " + (m.kind == "image" ? "photo" : m.kind == "voice" ? "voice message" : m.kind == "video" ? "video" : "message") : readable(m.body, m.mentions)), file: m.media?.file, revoked: m.isRevoked)
+    }
+
+    /// Asked once there's something to be told about, not on the first screen.
+    private func askToNotify() {
+        #if !PREVIEW
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        #endif
     }
 
     private func registerForPush() {

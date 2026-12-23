@@ -7,7 +7,8 @@ struct PartyGrid: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         GeometryReader { g in
-            let people = c.people ?? [], cols = people.count < 3 ? 1 : people.count < 9 ? 2 : 3
+            // A shared screen gets all the room, with everyone else on other tiles below.
+            let people = (c.people ?? []).sorted { ($0.jid == c.sharing ? 0 : 1) < ($1.jid == c.sharing ? 0 : 1) }, cols = c.sharing != nil || people.count < 3 ? 1 : people.count < 9 ? 2 : 3
             let shown = Int((Double(people.count) / Double(cols)).rounded(.up)), rows = min(shown, 4)
             let h = (g.size.height - CGFloat(rows - 1) * 8) / CGFloat(max(rows, 1))
             ScrollView {
@@ -22,7 +23,7 @@ struct PartyGrid: View {
         let live = p.stream.map { $0 > 0 && media.watching.contains($0) } ?? false
         return ZStack {
             Color.white.opacity(0.08)
-            if let n = p.stream, n > 0 { PictureView(layer: media.layer(n)).opacity(live ? 1 : 0) }
+            if let n = p.stream, n > 0 { PictureView(layer: media.layer(n), whole: c.sharing == p.jid).opacity(live ? 1 : 0) }
             if !live { Avatar(jid: p.jid, size: 76).opacity(p.on ? 1 : 0.5) }
         }
         .overlay(alignment: .bottomLeading) { Text(p.on ? app.name(p.jid) : "\(app.name(p.jid)) · Ringing…").font(.caption.weight(.medium)).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.45), in: Capsule()).padding(8) }
@@ -105,9 +106,9 @@ struct CallsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name(m.chat)).foregroundStyle(missed ? Color.red : .primary).lineLimit(1)
                 HStack(spacing: 5) { Image(systemName: m.mine ? "arrow.up.right" : "arrow.down.left").font(.caption2.weight(.bold)); Text(text).lineLimit(1) }.font(.footnote).foregroundStyle(Theme.faint)
-            }
-            Spacer()
-            Text(Clock.list(m.date)).font(.footnote).foregroundStyle(Theme.faint)
+            }.layoutPriority(1)
+            Spacer(minLength: 4)
+            Text(Clock.list(m.date)).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1).minimumScaleFactor(0.8)
             Button { Calls.shared.start(m.chat, video: video) } label: { Image(systemName: video ? "video" : "phone").frame(width: 34, height: 40) }.buttonStyle(.borderless).accessibilityLabel(video ? "Video call back" : "Call back")
         }.contentShape(Rectangle()).onTapGesture { app.push(.info(m.chat)) }
     }

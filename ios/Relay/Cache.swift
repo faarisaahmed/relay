@@ -148,6 +148,10 @@ final class Cache {
 
     func unqueue(_ id: String) { q.async { self.run("DELETE FROM outbox WHERE id=?", [.t(id)]) } }
 
+    func holds(_ id: String) -> Bool {
+        q.sync { var n = false; run("SELECT 1 FROM outbox WHERE id=?", [.t(id)]) { _ in n = true }; return n }
+    }
+
     func queued() -> [Outgoing] {
         q.sync {
             var out: [Outgoing] = []

@@ -40,6 +40,7 @@ struct ChatList: View {
     @State private var q = ""
     @State private var filter = "All"
     @State private var found: [Message] = []
+    @State private var kind = ""
     @State private var composing = false
     @State private var deleting: Chat?
 
@@ -62,15 +63,15 @@ struct ChatList: View {
         VStack(spacing: 0) {
             ConnectionBar()
             List {
-                if q.isEmpty { browse } else { results }
+                if q.isEmpty && kind.isEmpty { SearchStart(kind: $kind); browse } else { results }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.bar)
         }
         .searchable(text: $q, prompt: "Search chats and messages")
-        .task(id: q) {
+        .task(id: q + "|" + kind) {
             try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled, q.count > 1 else { found = []; return }
-            if let r: [Message] = try? await app.api?.get("search", ["q": q]), !Task.isCancelled { found = r }
+            guard !Task.isCancelled, q.count > 1 || !kind.isEmpty else { found = []; return }
+            if let r: [Message] = try? await app.api?.get("search", ["q": q, "kind": kind]), !Task.isCancelled { found = r }
         }
         .navigationTitle("Chats")
         .toolbar {
@@ -109,16 +110,17 @@ struct ChatList: View {
     }
 
     @ViewBuilder private var results: some View {
+        KindChips(kind: $kind).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)).listRowSeparator(.hidden).listRowBackground(Color.clear)
         let chats = (app.list + app.archived + app.channels).filter { app.title($0.jid).localizedCaseInsensitiveContains(q) }
         let people = app.contacts.values.filter { app.chats[$0.jid] == nil && ($0.name ?? "").localizedCaseInsensitiveContains(q) && !$0.jid.hasSuffix("@lid") }.sorted { $0.name! < $1.name! }.prefix(20)
-        if !chats.isEmpty { Section("Chats") { ForEach(chats) { ChatLink(c: $0, deleting: $deleting) } } }
-        if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.push(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain).listRowBackground(Color.clear) } } }
+        if kind.isEmpty && !chats.isEmpty { Section("Chats") { ForEach(chats) { ChatLink(c: $0, deleting: $deleting) } } }
+        if kind.isEmpty && !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.push(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain).listRowBackground(Color.clear) } } }
         if !found.isEmpty {
             Section("Messages") {
                 ForEach(found, id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: app.title(m.chat)) }.buttonStyle(.plain).listRowBackground(Color.clear) }
             }
         }
-        if chats.isEmpty && people.isEmpty && found.isEmpty { Text("Nothing found").foregroundStyle(Theme.faint).listRowBackground(Color.clear) }
+        if (!kind.isEmpty || chats.isEmpty && people.isEmpty) && found.isEmpty { Text("Nothing found").foregroundStyle(Theme.faint).listRowBackground(Color.clear) }
     }
 }
 
@@ -193,6 +195,7 @@ struct MuteMenu: View {
                 Button("1 week") { app.set(c, "mute", Int64((Date().timeIntervalSince1970 + 7 * 86400) * 1000)) }
                 Button("Always") { app.set(c, "mute", -1) }
             } label: { Label("Mute", systemImage: "bell.slash") }
+            if !c.isChannel { Button { app.set(c, "highlights", c.highlights ?? false ? 0 : 1) } label: { Label(c.highlights ?? false ? "Notify me about everything" : "Only notify me about highlights", systemImage: c.highlights ?? false ? "bell" : "bell.badge") } }
         }
     }
 }
@@ -285,6 +288,7 @@ struct NewChat: View {
     @State private var error: String?
     @State private var group = false
     @State private var asking = false
+    @State private var scanning = false
     @State private var key = ""
     var body: some View {
         NavigationStack {
@@ -293,6 +297,7 @@ struct NewChat: View {
                 if q.isEmpty { NavigationLink { NewGroup { dismiss() } } label: { Label("New group", systemImage: "person.2") } }
                 if q.isEmpty {
                     Button { dismiss(); app.show(chat: .metaAI) } label: { Label("Ask Meta AI", systemImage: "sparkles") }
+                    Button { scanning = true } label: { Label("Scan a contact code", systemImage: "qrcode.viewfinder") }
                     Button { dismiss(); app.push(.broadcasts) } label: { Label("Broadcast lists", systemImage: "megaphone") }
                 }
                 if isUsername { Button { find("") } label: { HStack { Label("Find @\(handle)", systemImage: "at"); if busy { Spacer(); ProgressView() } } } }
@@ -301,10 +306,12 @@ struct NewChat: View {
                 ForEach(people, id: \.jid) { p in Button { go(p.jid) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain) }
             }.listStyle(.plain)
                 .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, number or @username").textInputAutocapitalization(.never)
+                .sheet(isPresented: $scanning) { NavigationStack { Scanner { s in scanning = false; opened(s) }.ignoresSafeArea().navigationTitle("Scan a contact code").navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { scanning = false } } } }
                 .alert("@\(handle) uses a key", isPresented: $asking) { TextField("Key", text: $key).textInputAutocapitalization(.characters); Button("Continue") { find(key) }; Button("Cancel", role: .cancel) {} } message: { Text("Ask them for the short code people need to write to them.") }
                 .navigationTitle("New chat").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }.tint(Theme.accent)
     }
+    private func opened(_ s: String) { Task { do { let r: [String: String] = try await app.api?.get("contactlink/open", ["link": s]) ?? [:]; if let j = r["jid"] { go(j) } } catch { self.error = error.localizedDescription } } }
     private func go(_ j: String) { dismiss(); app.show(chat: j) }
     private var handle: String { let t = q.trimmingCharacters(in: .whitespaces); return t.hasPrefix("@") ? String(t.dropFirst()) : t }
     private var isUsername: Bool { q.trimmingCharacters(in: .whitespaces).hasPrefix("@") && handle.count > 2 }

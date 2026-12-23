@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -493,7 +494,7 @@ func buildEvent(x *Event, ci *waE2E.ContextInfo) (*waE2E.Message, error) {
 	if strings.TrimSpace(x.Name) == "" || x.Start <= 0 {
 		return nil, errors.New("an event needs a name and a time")
 	}
-	e := &waE2E.EventMessage{Name: &x.Name, Description: opt(x.Desc), StartTime: proto.Int64(x.Start / 1000), IsCanceled: &x.Canceled, JoinLink: opt(x.Link), ContextInfo: ci}
+	e := &waE2E.EventMessage{Name: &x.Name, Description: opt(x.Desc), StartTime: proto.Int64(x.Start / 1000), IsCanceled: &x.Canceled, ExtraGuestsAllowed: &x.Guests, JoinLink: opt(x.Link), ContextInfo: ci}
 	if x.End > x.Start {
 		e.EndTime = proto.Int64(x.End / 1000)
 	}
@@ -513,10 +514,10 @@ func (a *App) onRSVP(t *Tx, cli *whatsmeow.Client, e *events.Message, chat, send
 		a.log("event reply: %v", err)
 		return
 	}
-	rsvp(t, chat, p.GetEventCreationMessageKey().GetID(), sender, map[waE2E.EventResponseMessage_EventResponseType]string{1: "going", 2: "no", 3: "maybe"}[res.GetResponse()])
+	rsvp(t, chat, p.GetEventCreationMessageKey().GetID(), sender, map[waE2E.EventResponseMessage_EventResponseType]string{1: "going", 2: "no", 3: "maybe"}[res.GetResponse()], int(res.GetExtraGuestCount()))
 }
 
-func rsvp(t *Tx, chat, id, who, answer string) {
+func rsvp(t *Tx, chat, id, who, answer string, guests int) {
 	r := t.Get(chat, id)
 	if r == nil || r.Msg.Event == nil {
 		return
@@ -527,6 +528,15 @@ func rsvp(t *Tx, chat, id, who, answer string) {
 			*l = append(*l, who)
 		}
 	}
+	extra := maps.Clone(r.Msg.Event.Extra)
+	delete(extra, who)
+	if r.Msg.Event.Guests && answer != "no" && guests > 0 {
+		if extra == nil {
+			extra = map[string]int{}
+		}
+		extra[who] = min(guests, 10)
+	}
+	r.Msg.Event.Extra = extra
 	t.Save(r)
 }
 
@@ -548,7 +558,7 @@ func (r *Row) key(jid types.JID) *waCommon.MessageKey {
 	return k
 }
 
-func (a *App) RSVP(ctx context.Context, chat, id, answer string) error {
+func (a *App) RSVP(ctx context.Context, chat, id, answer string, guests int) error {
 	r, jid, err := a.row(chat, id)
 	if err != nil {
 		return err
@@ -560,12 +570,15 @@ func (a *App) RSVP(ctx context.Context, chat, id, answer string) error {
 	if r.Msg.Event.Canceled {
 		return errors.New("this event was canceled")
 	}
+	if !r.Msg.Event.Guests || answer == "no" || guests < 0 || guests > 10 {
+		guests = 0
+	}
 	if !a.demo {
 		cli, err := a.online(ctx)
 		if err != nil {
 			return err
 		}
-		b, _ := proto.Marshal(&waE2E.EventResponseMessage{Response: &kind, TimestampMS: proto.Int64(nowMS())})
+		b, _ := proto.Marshal(&waE2E.EventResponseMessage{Response: &kind, TimestampMS: proto.Int64(nowMS()), ExtraGuestCount: proto.Int32(int32(guests))})
 		enc, iv, err := cli.DangerousInternals().EncryptMsgSecret(ctx, ownFor(cli, r), r.info().Chat, r.sender(), id, whatsmeow.EncSecretEventResponse, b)
 		if err != nil {
 			return err
@@ -575,7 +588,7 @@ func (a *App) RSVP(ctx context.Context, chat, id, answer string) error {
 			return err
 		}
 	}
-	a.update(false, func(t *Tx) { rsvp(t, chat, id, a.me(), answer) })
+	a.update(false, func(t *Tx) { rsvp(t, chat, id, a.me(), answer, guests) })
 	return nil
 }
 

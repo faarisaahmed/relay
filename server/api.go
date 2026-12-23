@@ -131,7 +131,8 @@ func (a *App) Routes() http.Handler {
 	})
 	act("/v1/older", func(ctx context.Context, t *target) (any, error) { return nil, a.LoadOlder(ctx, t.Chat) })
 	on("GET /v1/search", quick, func(_ context.Context, r *http.Request) (any, error) {
-		return a.store.Search(r.URL.Query().Get("q"), r.URL.Query().Get("chat"))
+		q := r.URL.Query()
+		return a.store.Search(q.Get("q"), q.Get("chat"), q.Get("kind"))
 	})
 	on("GET /v1/starred", quick, func(context.Context, *http.Request) (any, error) { return a.store.Starred() })
 	on("GET /v1/gallery", quick, func(_ context.Context, r *http.Request) (any, error) {
@@ -153,7 +154,7 @@ func (a *App) Routes() http.Handler {
 		return a.store.Pins(r.URL.Query().Get("chat"), nowMS())
 	})
 	act("/v1/pin", func(ctx context.Context, t *target) (any, error) { return nil, a.Pin(ctx, t.Chat, t.ID, t.Value) })
-	act("/v1/rsvp", func(ctx context.Context, t *target) (any, error) { return nil, a.RSVP(ctx, t.Chat, t.ID, t.Action) })
+	act("/v1/rsvp", func(ctx context.Context, t *target) (any, error) { return nil, a.RSVP(ctx, t.Chat, t.ID, t.Action, int(t.Value)) })
 	act("/v1/event/cancel", func(ctx context.Context, t *target) (any, error) { return nil, a.CancelEvent(ctx, t.Chat, t.ID) })
 	act("/v1/opened", func(ctx context.Context, t *target) (any, error) { return nil, a.OpenedOnce(ctx, t.Chat, t.ID) })
 	on("GET /v1/community", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
@@ -170,6 +171,15 @@ func (a *App) Routes() http.Handler {
 		return nil, a.ChangeLater(ctx, t.ID, t.Action, t.Value)
 	})
 	on("GET /v1/health", quick, func(ctx context.Context, _ *http.Request) (any, error) { return a.Health(ctx), nil })
+	on("GET /v1/privacy", 30*time.Second, func(ctx context.Context, _ *http.Request) (any, error) { return a.Privacy(ctx) })
+	act("/v1/privacy", func(ctx context.Context, t *target) (any, error) { return nil, a.SetPrivacy(ctx, t.Action, t.Text, t.Value) })
+	on("GET /v1/contactlink", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.ContactLink(ctx, r.URL.Query().Get("new") != "")
+	})
+	on("GET /v1/contactlink/open", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.OpenContactLink(ctx, r.URL.Query().Get("link"))
+	})
+	act("/v1/poll/add", func(ctx context.Context, t *target) (any, error) { return nil, a.AddPollOption(ctx, t.Chat, t.ID, t.Text) })
 	act("/v1/profile", func(ctx context.Context, t *target) (any, error) { return nil, a.SetProfile(ctx, t.Action, t.Text) })
 	on("POST /v1/photo", 60*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
 		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
@@ -177,6 +187,13 @@ func (a *App) Routes() http.Handler {
 			return nil, errors.New("the upload was interrupted")
 		}
 		return nil, a.SetPhoto(ctx, r.URL.Query().Get("jid"), b)
+	})
+	mux.HandleFunc("GET /v1/group/recent", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if err := a.Recent(w, r.URL.Query().Get("chat")); err != nil {
+			a.log("recent messages: %v", err)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		}
 	})
 	mux.HandleFunc("GET /v1/export", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

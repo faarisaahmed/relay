@@ -168,6 +168,9 @@ func (a *App) notify(m *Message) {
 	if c.muted(nowMS()) && !a.forMe(m) {
 		return
 	}
+	if c.Highlights && !a.highlight(m) {
+		return
+	}
 	go a.push.alert(m, c)
 }
 

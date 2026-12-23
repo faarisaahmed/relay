@@ -254,6 +254,9 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 			if q.Poll.End > nowMS() {
 				p.EndTime = proto.Int64(q.Poll.End / 1000)
 			}
+			if q.Poll.Open {
+				p.AllowAddOption = proto.Bool(true)
+			}
 			if q.Poll.Hide {
 				p.HideParticipantName = proto.Bool(true)
 			}
@@ -700,6 +703,10 @@ func (a *App) ChatAction(ctx context.Context, chat, action string, value int64) 
 	}
 	if action == "lock" { // only Relay knows about this one
 		a.update(false, func(t *Tx) { t.Chat(chat).Private = value != 0 })
+		return nil
+	}
+	if action == "highlights" { // so is this
+		a.update(false, func(t *Tx) { t.Chat(chat).Highlights = value != 0 })
 		return nil
 	}
 	target, ts, key := a.lastRef(chat)

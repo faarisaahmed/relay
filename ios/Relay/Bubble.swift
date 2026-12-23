@@ -316,6 +316,8 @@ struct VisualView: View {
     let open: (Message) -> Void
     @EnvironmentObject var app: AppModel
     @State private var image: UIImage?
+    @State private var wanted = false
+    private var waiting: Bool { !video && !wanted && image == nil && !m.mine && !app.files.has(m) && Saver.shared.holdsBack }
     @State private var failed = false
 
     private var size: CGSize {
@@ -348,13 +350,15 @@ struct VisualView: View {
         .overlay(alignment: .bottomTrailing) { if m.body.isEmpty { Meta(m: m, light: true).padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.35), in: Capsule()).padding(5) } }
         .clipShape(RoundedRectangle(cornerRadius: m.kind == "ptv" ? 105 : 13))
         .contentShape(Rectangle())
-        .onTapGesture { if failed { failed = false; Task { await load() } } else { open(m) } }
+        .overlay { if waiting { Image(systemName: "arrow.down").font(.headline).foregroundStyle(.white).frame(width: 46, height: 46).background(.black.opacity(0.5), in: Circle()).allowsHitTesting(false) } }
+        .onTapGesture { if waiting { wanted = true; Task { await load() } } else if failed { failed = false; Task { await load() } } else { open(m) } }
         .task(id: m.id) { await load() }
         .accessibilityLabel(video ? "Video" : "Photo").accessibilityAddTraits(.isButton)
     }
 
     private func load() async {
         guard !video, image == nil else { return }
+        if waiting { return }
         do { image = try await app.files.image(m, side: side, app.api) } catch is CancellationError {} catch { failed = true }
     }
 }
@@ -446,6 +450,8 @@ struct PollView: View {
     let chat: ChatModel?
     @EnvironmentObject var app: AppModel
     @State private var voters = false
+    @State private var adding = false
+    @State private var option = ""
     @Environment(\.ink) var ink
     private var tint: Color { ink?.accent ?? Theme.accent }
     var body: some View {
@@ -470,6 +476,7 @@ struct PollView: View {
                         }
                     }.buttonStyle(.plain).disabled(p.ended).animation(.easeOut(duration: 0.25), value: n)
                 }
+                if p.open ?? false && !p.ended && p.options.count < 12 { Button { option = ""; adding = true } label: { Label("Add an option", systemImage: "plus.circle") }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
                 HStack {
                     if total > 0 && p.hide != true { Button("View votes") { voters = true }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
                     Spacer()
@@ -477,6 +484,7 @@ struct PollView: View {
                 }
             }
             .frame(width: 246)
+            .alert("Add an option", isPresented: $adding) { TextField("Option", text: $option); Button("Add") { let t = option; app.run { try await $0.act("poll/add", ["chat": .s(m.chat), "id": .s(m.id), "text": .s(t)]) } }; Button("Cancel", role: .cancel) {} }
             .sheet(isPresented: $voters) {
                 NavigationStack {
                     List(p.options, id: \.name) { o in

@@ -372,6 +372,10 @@ struct ChattingSettings: View {
                 Toggle("Camera button", isOn: $style.prefs.cameraButton)
             }
             Section { NavigationLink { SnippetsView() } label: { LabeledContent("Quick replies", value: "\(style.prefs.snippets.count)") } } footer: { Text("Type / in a chat to use one.") }
+            Section {
+                Picker("Photos and videos you send", selection: $style.prefs.photos) { Text("Smaller").tag("small"); Text("Good").tag("good"); Text("Best").tag("best") }
+                Picker("Load photos by themselves", selection: $style.prefs.loading) { Text("Always").tag("always"); Text("On Wi-Fi").tag("wifi"); Text("When tapped").tag("tap") }
+            } header: { Text("Quality and data") } footer: { Text("Best sends photos up to 4096 pixels and video in 1080p.") }
             Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
             Section("Tabs") {
                 Toggle("Show Updates", isOn: $style.prefs.statusTab)
@@ -410,7 +414,8 @@ struct PrivacySettings: View {
                 Toggle("Send read receipts", isOn: Binding(get: { !style.prefs.hideRead }, set: { style.prefs.hideRead = !$0 }))
                 Toggle("Show when I'm typing", isOn: Binding(get: { !style.prefs.hideTyping }, set: { style.prefs.hideTyping = !$0 }))
                 Toggle("Show when I'm online", isOn: Binding(get: { !style.prefs.hideOnline }, set: { style.prefs.hideOnline = !$0; app.signal("online", "", on: $0) }))
-            } footer: { Text("These apply to what you do in Relay. WhatsApp on your phone keeps its own privacy settings. While you appear offline, WhatsApp may not show you when others are online.") }
+            } footer: { Text("These apply to what you do in Relay. While you appear offline, WhatsApp may not show you when others are online.") }
+            WhatsAppPrivacy()
         }.listRowBackground(Theme.theirs) }.themed().navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
     }
 }

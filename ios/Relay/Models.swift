@@ -80,6 +80,7 @@ struct Poll: Codable, Equatable {
     var options: [Option]
     var end: Int64?
     var hide: Bool?
+    var open: Bool? // anyone may add an option
     var ended: Bool { (end ?? 0) > 0 && Double(end!) / 1000 < Date().timeIntervalSince1970 }
     struct Option: Codable, Equatable { var name: String; var voters: [String]? }
 }
@@ -96,6 +97,8 @@ struct Event: Codable, Equatable {
     var going: [String]?
     var maybe: [String]?
     var no: [String]?
+    var guests: Bool?
+    var extra: [String: Int]?
     var from: Date { Date(timeIntervalSince1970: Double(start) / 1000) }
     var to: Date? { (end ?? 0) > start ? Date(timeIntervalSince1970: Double(end!) / 1000) : nil }
 }
@@ -165,6 +168,7 @@ struct Chat: Codable, Equatable, Identifiable, Hashable {
     var parent: String?
     var news: Bool?
     var `private`: Bool?
+    var highlights: Bool?
     var seq: Int64
 
     var id: String { jid }
@@ -217,6 +221,7 @@ struct Gif: Codable, Equatable, Identifiable { var id: String; var w: Int; var h
 struct Gifs: Codable { var ready: Bool; var list: [Gif]? }
 struct Username: Codable, Equatable { var name: String; var reserved: Bool?; var others: [String]? }
 struct FoundUser: Codable { var jid: String?; var key: Bool? }
+struct PrivacyInfo: Codable, Equatable { var settings: [String: String]; var blocked: [String] }
 struct Removed: Codable { var chat: String; var id: String? }
 
 struct Delta: Codable {

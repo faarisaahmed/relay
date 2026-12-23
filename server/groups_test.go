@@ -144,8 +144,8 @@ func TestGroupMessages(t *testing.T) {
 		t.Fatalf("event: %+v", m)
 	}
 	a.update(false, func(tx *Tx) {
-		rsvp(tx, yardJID, "EVENT001", a.me(), "going")
-		rsvp(tx, yardJID, "EVENT001", a.me(), "maybe")
+		rsvp(tx, yardJID, "EVENT001", a.me(), "going", 0)
+		rsvp(tx, yardJID, "EVENT001", a.me(), "maybe", 0)
 		ev.IsCanceled = proto.Bool(true)
 		a.edit(tx, yardJID, priyaJID, "EVENT001", &waE2E.Message{EventMessage: ev})
 	})
@@ -153,7 +153,7 @@ func TestGroupMessages(t *testing.T) {
 	if x := r.Msg.Event; !x.Canceled || len(x.Going) != 0 || !slices.Equal(x.Maybe, []string{a.me()}) {
 		t.Errorf("event after replies and canceling: %+v", x)
 	}
-	if err := a.RSVP(t.Context(), yardJID, "EVENT001", "going"); err == nil {
+	if err := a.RSVP(t.Context(), yardJID, "EVENT001", "going", 0); err == nil {
 		t.Error("said yes to a canceled event")
 	}
 }
@@ -176,7 +176,7 @@ func TestAnnouncementReplies(t *testing.T) {
 	if l := last(t, a, thread); l.Text != "zanzibar" {
 		t.Errorf("thread: %+v", l)
 	}
-	if hits, _ := a.store.Search("zanzibar", ""); len(hits) != 0 {
+	if hits, _ := a.store.Search("zanzibar", "", ""); len(hits) != 0 {
 		t.Error("search leads to a chat that doesn't exist")
 	}
 	// Deleting for everyone names only the group and the message.
@@ -303,7 +303,7 @@ func TestCatchUp(t *testing.T) {
 	if len(c.ForYou) != 2 || len(c.News) != 1 || len(c.Events) != 1 || len(c.Polls) != 1 || len(c.Waiting) == 0 {
 		t.Errorf("for you %d, newsJID %d, events %d, polls %d, waiting %d", len(c.ForYou), len(c.News), len(c.Events), len(c.Polls), len(c.Waiting))
 	}
-	a.RSVP(t.Context(), yardJID, c.Events[0].ID, "no")
+	a.RSVP(t.Context(), yardJID, c.Events[0].ID, "no", 0)
 	a.Vote(t.Context(), c.Polls[0].Chat, c.Polls[0].ID, []string{"Tuesday"})
 	a.MarkRead(t.Context(), yardJID, false)
 	if c, _ = a.CatchUp(); len(c.ForYou) != 1 || len(c.Events) != 0 || len(c.Polls) != 0 {
@@ -328,7 +328,7 @@ func TestBackupAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if hits, err := s.Search("quay path", newsJID); err != nil || len(hits) != 1 {
+	if hits, err := s.Search("quay path", newsJID, ""); err != nil || len(hits) != 1 {
 		t.Errorf("the backup can't be searched: %d %v", len(hits), err)
 	}
 	var b bytes.Buffer
@@ -348,16 +348,16 @@ func TestBackupAndExport(t *testing.T) {
 
 func TestLockedChats(t *testing.T) {
 	a := demoApp(t)
-	if hits, _ := a.store.Search("shed key", ""); len(hits) != 1 {
+	if hits, _ := a.store.Search("shed key", "", ""); len(hits) != 1 {
 		t.Fatalf("found %d", len(hits))
 	}
 	if err := a.ChatAction(t.Context(), yardJID, "lock", 1); err != nil {
 		t.Fatal(err)
 	}
-	if hits, _ := a.store.Search("shed key", ""); len(hits) != 0 {
+	if hits, _ := a.store.Search("shed key", "", ""); len(hits) != 0 {
 		t.Error("a locked chat turns up in the search")
 	}
-	if hits, _ := a.store.Search("shed key", yardJID); len(hits) != 1 {
+	if hits, _ := a.store.Search("shed key", yardJID, ""); len(hits) != 1 {
 		t.Error("searching inside it should still work")
 	}
 	if c, _ := a.CatchUp(); !a.isPrivate(yardJID) || slices.ContainsFunc(c.ForYou, func(m *Message) bool { return m.Chat == yardJID }) || len(c.Events) != 0 {
