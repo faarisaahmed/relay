@@ -567,6 +567,7 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
     case "event": label = "📅 " + text
     case "invite": label = "✉️ Invitation to " + text
     case "unsupported": label = text.isEmpty ? "Unsupported message" : text
+    case "text": label = Formatter.plain(text)
     default: label = text
     }
     return label

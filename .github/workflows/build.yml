@@ -3,6 +3,8 @@
 name: Build
 on: [push, workflow_dispatch]
 permissions: { contents: read }
+# A newer push makes an unfinished build pointless.
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
   ios:
     # Two kinds of Mac, because GitHub sometimes runs out of one. Either result works.
@@ -10,6 +12,7 @@ jobs:
       fail-fast: false
       matrix: { mac: [macos-26-intel, macos-26] }
     runs-on: ${{ matrix.mac }}
+    continue-on-error: ${{ matrix.mac == 'macos-26' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

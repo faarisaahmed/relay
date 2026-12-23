@@ -34,7 +34,7 @@ struct RowView: View {
                     Bubble(m: m, row: row, chat: chat, right: right, album: album, open: open)
                     if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
                     if row.news, !m.isRevoked, m.seq > 0 {
-                        Button { chat?.answer(m) } label: { Label(m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply", systemImage: "bubble.left.and.bubble.right").font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
+                        Button { chat?.answer(m) } label: { (Text(Image(systemName: "bubble.left.and.bubble.right")) + Text("  " + (m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply"))).font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
                     }
                 }
                 if !right { Spacer(minLength: look.margin) }

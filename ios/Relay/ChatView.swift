@@ -82,7 +82,7 @@ struct ChatView: View {
             HStack(spacing: 9) {
                 Avatar(jid: chat.jid.group, size: 34)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(app.title(chat.jid)).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(record?.isNews ?? false ? app.name(chat.jid) : app.title(chat.jid)).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
                     if let s = subtitle { Text(s).font(.caption2).foregroundStyle(app.typing[chat.jid] != nil ? Theme.accent : Theme.faint).lineLimit(1) }
                 }
             }.frame(maxWidth: 240, alignment: .leading)
@@ -100,6 +100,7 @@ struct ChatView: View {
             if let l = p.lastSeen { return "last seen \(Clock.full(l))" }
         }
         if let c = record, c.isChannel { return followers(c.followers) }
+        if record?.isNews ?? false { return "Announcements" }
         if let p = record?.parent, record?.isNews != true, let c = app.chats[p] { return app.name(c.jid) }
         return record?.isGroup ?? false ? "Tap for group details" : nil
     }

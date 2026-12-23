@@ -124,6 +124,13 @@ enum Formatter {
     private static let cache = { let c = NSCache<NSString, Box>(); c.countLimit = 800; return c }()
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
 
+    private static let marks = try! NSRegularExpression(pattern: "(?<![\\w*_~])([*_~])(?=\\S)([^*_~\\n]+?)(?<=\\S)\\1(?![\\w*_~])")
+    /// One-line previews show the words without the styling marks.
+    static func plain(_ s: String) -> String {
+        guard s.contains(where: { "*_~".contains($0) }) else { return s }
+        return marks.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$2")
+    }
+
     static func rich(_ text: String, names: [String], key: String, accent: Color) -> AttributedString {
         let k = key as NSString
         if let b = cache.object(forKey: k) { return b.v }

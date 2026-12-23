@@ -287,7 +287,7 @@ struct EventView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(e.name).font(.body.weight(.semibold)).strikethrough(gone)
                         Text(when(e)).font(.caption).foregroundStyle(faint)
-                        if let p = e.place, !p.isEmpty { Label(p, systemImage: "mappin").font(.caption).foregroundStyle(faint).lineLimit(2) }
+                        if let p = e.place, !p.isEmpty { (Text(Image(systemName: "mappin.and.ellipse")) + Text(" " + p)).font(.caption).foregroundStyle(faint).lineLimit(2) }
                     }
                 }
                 if let d = e.desc, !d.isEmpty { Text(d).font(.subheadline) }
@@ -389,6 +389,8 @@ struct EventMaker: View {
 
 // MARK: pins and threads
 
+struct Hairline: View { var body: some View { Rectangle().fill(Theme.faint.opacity(0.3)).frame(height: 0.5) } }
+
 /// Pinned messages, one at a time; tapping goes to it and shows the next.
 struct PinBar: View {
     @ObservedObject var chat: ChatModel
@@ -403,7 +405,7 @@ struct PinBar: View {
                         if pins.count > 1 { VStack(spacing: 2) { ForEach(pins.indices, id: \.self) { i in Capsule().fill(i == at ? Theme.accent : Theme.faint.opacity(0.35)).frame(width: 3) } }.frame(height: 30) } else { Image(systemName: "pin.fill").font(.footnote).foregroundStyle(Theme.accent) }
                         VStack(alignment: .leading, spacing: 1) { Text(app.name(m.sender)).font(.caption.weight(.semibold)).foregroundStyle(Theme.accent); Text(app.summary(m)).font(.footnote).foregroundStyle(Color.primary).lineLimit(1) }
                         Spacer()
-                    }.padding(.horizontal, 14).padding(.vertical, 7).background(Theme.bar).overlay(alignment: .bottom) { Divider() }.contentShape(Rectangle())
+                    }.padding(.horizontal, 14).padding(.vertical, 7).background(Theme.bar).overlay(alignment: .bottom) { Hairline() }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Pinned message: " + app.summary(m))
             }
         }.task(id: chat.pinVersion) { if !chat.jid.isThread, let l: [Message] = try? await app.api?.get("pins", ["chat": chat.jid]) { pins = l; at = min(at, max(0, l.count - 1)) } }
@@ -422,7 +424,7 @@ struct RootBar: View {
                 HStack { Text(app.name(m.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.color(for: m.sender)); Spacer(); Text(Clock.full(m.date)).font(.caption).foregroundStyle(Theme.faint) }
                 Text(Formatter.rich(app.summary(m), names: [], key: "root|\(m.id)|\(m.body.hashValue)|\(Style.shared.version)", accent: Theme.accent)).font(.subheadline).lineLimit(whole ? 20 : 4)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, m == nil ? 0 : 9).background(Theme.bar).overlay(alignment: .bottom) { if m != nil { Divider() } }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, m == nil ? 0 : 9).background(Theme.bar).overlay(alignment: .bottom) { if m != nil { Hairline() } }
             .contentShape(Rectangle()).onTapGesture { withAnimation { whole.toggle() } }
             .task {
                 let l: [Message]? = try? await app.api?.get("messages", ["chat": jid.group, "from": jid.root])
