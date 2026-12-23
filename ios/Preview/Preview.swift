@@ -4,7 +4,10 @@ import SwiftUI
 /// built by preview.sh, never part of the iPhone app.
 @MainActor
 enum Preview {
+    private static var started = false
     static func run(_ app: AppModel) async {
+        guard !started else { return } // the main view appears again after every full-screen page
+        started = true
         guard let dir = ProcessInfo.processInfo.environment["RELAY_SNAP"] else { return }
         Style.shared.look = Look(); Style.shared.prefs = Prefs()
         let steps = (ProcessInfo.processInfo.environment["RELAY_STEPS"] ?? "list").split(separator: ",").map(String.init)
