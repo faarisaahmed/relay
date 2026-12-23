@@ -18,6 +18,12 @@ struct Draft: Identifiable {
     var thumb: UIImage?
 }
 
+extension Draft {
+    var media: Media {
+        Media(mime: mime, size: (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), w: Int(size.width), h: Int(size.height), duration: seconds, file: name, thumb: thumb?.preparingThumbnail(of: CGSize(width: 80, height: 80 * max(size.height, 1) / max(size.width, 1)))?.jpegData(compressionQuality: 0.5))
+    }
+}
+
 struct Composer: View {
     @ObservedObject var chat: ChatModel
     let focus: FocusState<Bool>.Binding
@@ -226,9 +232,7 @@ struct Composer: View {
             var q = SendRequest(chat: chat.jid)
             if i == 0 && !caption.isEmpty { q.text = caption }
             q.kind = d.kind; q.name = d.name; q.mime = d.mime
-            send(q, kind: d.kind, file: d.url) {
-                $0.media = Media(mime: d.mime, size: (try? d.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), w: Int(d.size.width), h: Int(d.size.height), duration: d.seconds, file: d.name, thumb: d.thumb?.preparingThumbnail(of: CGSize(width: 80, height: 80 * max(d.size.height, 1) / max(d.size.width, 1)))?.jpegData(compressionQuality: 0.5))
-            }
+            send(q, kind: d.kind, file: d.url) { $0.media = d.media }
         }
     }
 
@@ -250,12 +254,7 @@ struct Composer: View {
     private func load(_ items: [PhotosPickerItem]) {
         busy = true
         Task {
-            var out: [Draft] = []
-            for i in items {
-                if i.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                    if let v = try? await i.loadTransferable(type: Movie.self), let d = await Prepare.video(v.url, app.files) { out.append(d) }
-                } else if let b = try? await i.loadTransferable(type: Data.self), let d = await Prepare.photo(b, app.files) { out.append(d) }
-            }
+            let out = await Prepare.items(items, app.files)
             busy = false
             if out.count < items.count { app.toast = "Some items couldn't be loaded." }
             drafts = out
@@ -314,6 +313,16 @@ struct Movie: Transferable {
 
 /// Shrinks photos and videos on the phone, so uploads are quick.
 enum Prepare {
+    static func items(_ items: [PhotosPickerItem], _ files: Files) async -> [Draft] {
+        var out: [Draft] = []
+        for i in items {
+            if i.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                if let v = try? await i.loadTransferable(type: Movie.self), let d = await video(v.url, files) { out.append(d) }
+            } else if let b = try? await i.loadTransferable(type: Data.self), let d = await photo(b, files) { out.append(d) }
+        }
+        return out
+    }
+
     static func photo(_ b: Data, _ files: Files) async -> Draft? {
         await Task.detached(priority: .userInitiated) {
             let u = files.newOutgoing("jpg")

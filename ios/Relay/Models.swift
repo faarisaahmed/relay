@@ -28,6 +28,10 @@ struct Message: Codable, Equatable, Identifiable {
     var starred: Bool?
     var forwarded: Bool?
     var viewOnce: Bool?
+    var color: UInt32?
+    var post: Int?
+    var views: Int?
+    var counts: [String: Int]?
     var seq: Int64
 
     var mine: Bool { fromMe ?? false }
@@ -106,10 +110,13 @@ struct Chat: Codable, Equatable, Identifiable, Hashable {
     var ephemeral: Int?
     var readOnly: Bool?
     var readTs: Int64?
+    var channel: Bool?
+    var followers: Int?
     var avatar: String?
     var seq: Int64
 
     var id: String { jid }
+    var isChannel: Bool { channel ?? false }
     var isGroup: Bool { group ?? false }
     var isPinned: Bool { (pinned ?? 0) > 0 }
     var isArchived: Bool { archived ?? false }
@@ -144,6 +151,7 @@ struct GroupInfo: Codable, Equatable {
 
 struct Person: Codable { var jid: String; var about: String?; var blocked: Bool?; var groups: [String]? }
 struct ReceiptInfo: Codable, Identifiable { var user: String; var delivered: Int64?; var read: Int64?; var id: String { user } }
+struct ChannelInfo: Codable, Equatable { var jid: String; var name: String; var about: String?; var followers: Int?; var verified: Bool?; var admin: Bool?; var following: Bool; var link: String? }
 struct Removed: Codable { var chat: String; var id: String? }
 
 struct Delta: Codable {
@@ -186,6 +194,7 @@ struct SendRequest: Codable {
     var kind: String?
     var name: String?
     var mime: String?
+    var color: UInt32?
 
     static func newID() -> String {
         "3EB0" + (0..<9).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined()

@@ -37,8 +37,14 @@ struct InfoView: View {
                     if canEdit { Button("Edit description") { draft = group?.topic ?? ""; editing = "topic" } }
                 }
             }
+            if jid != app.me && chat?.readOnly != true {
+                Section {
+                    Button { Calls.shared.start(jid, video: false) } label: { row(isGroup ? "Call everyone in this group" : "Voice call", "phone") }
+                    if !isGroup { Button { Calls.shared.start(jid, video: true) } label: { row("Video call", "video") } }
+                }
+            }
             Section {
-                Button { app.path.append(.gallery(jid)) } label: { row("Media, documents and links", "photo.on.rectangle") }
+                Button { app.push(.gallery(jid)) } label: { row("Media, documents and links", "photo.on.rectangle") }
                 NavigationLink {
                     WallpaperEditor(title: "Wallpaper for this chat", w: Binding(get: { Style.shared.wallpaper(jid) }, set: { Style.shared.prefs.wallpapers[jid] = $0 }), clear: { Style.shared.prefs.wallpapers[jid] = nil })
                 } label: { row("Wallpaper", "photo") }
@@ -63,7 +69,7 @@ struct InfoView: View {
                     ForEach(ms.sorted { ($0.jid == app.me ? 0 : $0.admin ?? false ? 1 : 2, app.name($0.jid)) < ($1.jid == app.me ? 0 : $1.admin ?? false ? 1 : 2, app.name($1.jid)) }) { m in member(m) }
                 }
             }
-            if let gs = person?.groups, !gs.isEmpty { Section("Groups in common") { ForEach(gs, id: \.self) { g in Button { app.path.append(.chat(g)) } label: { HStack { Avatar(jid: g, size: 34); Text(app.name(g)) } }.buttonStyle(.plain) } } }
+            if let gs = person?.groups, !gs.isEmpty { Section("Groups in common") { ForEach(gs, id: \.self) { g in Button { app.push(.chat(g)) } label: { HStack { Avatar(jid: g, size: 34); Text(app.name(g)) } }.buttonStyle(.plain) } } }
             Section {
                 if isGroup { if chat?.readOnly != true || admin { Button("Leave group", role: .destructive) { ask = .leave } } } else if jid != app.me { Button(person?.blocked ?? false ? "Unblock" : "Block", role: .destructive) { ask = .block } }
                 if chat != nil { Button("Delete chat", role: .destructive) { ask = .delete } }
@@ -99,7 +105,7 @@ struct InfoView: View {
     @ViewBuilder private func member(_ m: Member) -> some View {
         Menu {
             if m.jid != app.me {
-                Button { app.path.append(.chat(m.jid)) } label: { Label("Message", systemImage: "message") }
+                Button { app.push(.chat(m.jid)) } label: { Label("Message", systemImage: "message") }
                 if admin && !(m.owner ?? false) {
                     Button { act(m.admin ?? false ? "demote" : "promote", members: [m.jid]) } label: { Label(m.admin ?? false ? "Remove as admin" : "Make admin", systemImage: "person.badge.key") }
                     Button(role: .destructive) { act("remove", members: [m.jid]) } label: { Label("Remove from group", systemImage: "person.badge.minus") }

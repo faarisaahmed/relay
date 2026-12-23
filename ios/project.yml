@@ -32,6 +32,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        UIBackgroundModes: [audio, voip]
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -40,8 +41,8 @@ targets:
         # The Mac's own certificate is pinned in code instead (API.swift).
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         NSLocalNetworkUsageDescription: Relay connects to your Mac over Wi-Fi to load your chats.
-        NSCameraUsageDescription: Scan the pairing code and take photos or videos to send.
-        NSMicrophoneUsageDescription: Record voice messages and sound for videos.
+        NSCameraUsageDescription: Scan the pairing code, take photos or videos to send, and make video calls.
+        NSMicrophoneUsageDescription: Make calls, and record voice messages and sound for videos.
         NSLocationWhenInUseUsageDescription: Share your location in a chat when you choose to.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your chats.
         NSFaceIDUsageDescription: Unlock your chats.

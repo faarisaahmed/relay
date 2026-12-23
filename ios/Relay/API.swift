@@ -180,6 +180,14 @@ final class API: NSObject, URLSessionDelegate {
         return t
     }
 
+    /// A call's sound and picture get their own connection, so chats don't hold them up.
+    func callSocket(_ id: String) async -> URLSessionWebSocketTask? {
+        guard let base = await locate() else { return nil }
+        let t = session.webSocketTask(with: request(base, "call/media", ["id": id]))
+        t.maximumMessageSize = 4 << 20
+        return t
+    }
+
     private final class Progress: NSObject, URLSessionTaskDelegate {
         let f: (Double) -> Void
         init(_ f: @escaping (Double) -> Void) { self.f = f }

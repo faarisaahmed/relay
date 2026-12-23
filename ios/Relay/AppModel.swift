@@ -16,11 +16,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var state: ServerState?
     @Published private(set) var list: [Chat] = []       // main list, pinned first
     @Published private(set) var archived: [Chat] = []
+    @Published private(set) var channels: [Chat] = []
+    @Published private(set) var statusVersion = 0 // changes when a status does
     @Published private(set) var typing: [String: Typing] = [:]
     @Published private(set) var presence: [String: Presence] = [:]
     @Published private(set) var uploads: [String: Double] = [:]
     @Published private(set) var namesVersion = 0
     @Published var path: [Route] = []
+    @Published var updates: [Route] = [] // the same, for the Updates tab
     @Published var tab = 0
     @Published var toast: String?
     var jumpTo: String? // message to show when the next chat opens
@@ -171,6 +174,7 @@ final class AppModel: ObservableObject {
             flushOutbox()
             for w in open.values { w.chat?.connected() }
             registerForPush()
+            Calls.shared.register()
         case "state":
             if let s = try? JSONDecoder().decode(ServerState.self, from: d) {
                 state = s
@@ -192,8 +196,8 @@ final class AppModel: ObservableObject {
         case "presence":
             guard let j = e.jid else { return }
             presence[j] = Presence(online: e.online ?? false, lastSeen: e.lastSeen.map { Date(timeIntervalSince1970: Double($0) / 1000) })
-        case "history":
-            break
+        case "call":
+            if let c = try? JSONDecoder().decode(LiveCall.self, from: d) { Calls.shared.update(c) }
         default: break
         }
     }
@@ -223,6 +227,7 @@ final class AppModel: ObservableObject {
         if !(d.contacts ?? []).isEmpty { namesVersion += 1 }
         if d.reset ?? false || d.chats != nil || d.contacts != nil || d.removed != nil { rebuild() }
         for w in open.values { w.chat?.changed(d.messages ?? [], removed: d.removed ?? []) }
+        if (d.messages ?? []).contains(where: { $0.chat == statusChat }) || (d.removed ?? []).contains(where: { $0.chat == statusChat }) { statusVersion += 1 }
         if live { for m in d.messages ?? [] { announce(m) } }
     }
 
@@ -231,8 +236,9 @@ final class AppModel: ObservableObject {
             let (a, b) = ($0.pinned ?? 0, $1.pinned ?? 0)
             return a != b ? a > b : ($0.ts, $0.jid) > ($1.ts, $1.jid)
         }
-        list = all.filter { !$0.isArchived }
-        archived = all.filter(\.isArchived)
+        list = all.filter { !$0.isArchived && !$0.isChannel }
+        archived = all.filter { $0.isArchived && !$0.isChannel }
+        channels = all.filter(\.isChannel)
         UNUserNotificationCenter.current().setBadgeCount(list.reduce(0) { $0 + ($1.isMuted ? 0 : $1.unreadCount) }) { _ in }
     }
 
@@ -374,6 +380,7 @@ final class AppModel: ObservableObject {
     /// Shows a local version of a message until the Mac confirms it.
     private func place(_ m: Message) {
         cache.save(m)
+        if m.chat == statusChat { statusVersion += 1; return }
         var c = chats[m.chat] ?? Chat(jid: m.chat, group: m.chat.hasSuffix("@g.us"), ts: m.ts, seq: 0)
         c.ts = max(c.ts, m.ts)
         c.last = Last(id: m.id, sender: m.sender, fromMe: true, kind: m.kind, text: m.poll?.name ?? m.text, file: m.media?.file, status: m.status, ts: m.ts)
@@ -464,9 +471,18 @@ final class AppModel: ObservableObject {
     var visibleChat: String? { open.values.compactMap { $0.chat }.first { $0.visible }?.jid }
 
     /// While the app is open the Mac sends no push, so alerts are shown here.
-    private func announce(_ m: Message) {
-        guard !m.mine, m.kind != "system" || m.id.hasPrefix("call-"), m.chat != statusChat, m.chat != visibleChat, !m.isRevoked, m.edited != true,
-              let c = chats[m.chat], !c.isMuted, !c.isArchived, c.last?.id == m.id, abs(m.date.timeIntervalSinceNow) < 60, announced.insert(m.id).inserted else { return }
+    private func announce(_ m: Message, late: Bool = false) {
+        let call = m.id.hasPrefix("call-")
+        if call && !late {
+            // Calls ring by themselves. Only speak up if this one didn't, or was missed.
+            if m.body.contains("Incoming ") {
+                Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if !Calls.shared.knows(String(m.id.dropFirst(5))) { announce(m, late: true) } }
+                return
+            }
+            guard m.body.contains("Missed ") else { return }
+        }
+        guard !m.mine, m.kind != "system" || call, m.chat != statusChat, m.chat != visibleChat, !m.isRevoked, m.edited != true,
+              let c = chats[m.chat], !c.isMuted, !c.isArchived, c.last?.id == m.id, abs(m.date.timeIntervalSinceNow) < (call ? 150 : 60), announced.insert(m.id).inserted else { return }
         let n = UNMutableNotificationContent()
         n.title = title(m.chat)
         let text = summary(m)
@@ -492,6 +508,7 @@ final class AppModel: ObservableObject {
     }
 
     func show(chat: String) {
+        if chats[chat]?.isChannel ?? false { tab = 1; updates = [.chat(chat)]; return }
         tab = 0
         path = [.chat(chat)]
     }
@@ -515,6 +532,23 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
     default: label = text
     }
     return label
+}
+
+extension AppModel {
+    /// Opens a page on whichever tab is showing.
+    func push(_ r: Route) { if tab == 1 { updates.append(r) } else { path.append(r) } }
+
+    /// Sends prepared photos and videos, the caption on the first.
+    func send(_ drafts: [Draft], caption: String, to chat: String) {
+        for (i, d) in drafts.enumerated() {
+            var q = SendRequest(chat: chat)
+            if i == 0 && !caption.isEmpty { q.text = caption }
+            q.kind = d.kind; q.name = d.name; q.mime = d.mime
+            var m = Message(id: q.id, chat: chat, sender: me, ts: 0, kind: d.kind, status: Status.pending, seq: 0)
+            m.media = d.media
+            send(q, preview: m, file: d.url)
+        }
+    }
 }
 
 enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String) }

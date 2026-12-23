@@ -28,9 +28,19 @@ enum Preview {
             case "gallery": app.tab = 0; app.path = [.gallery(p[1])]
             case "tab": app.path = []; app.tab = Int(p[1]) ?? 0
             case "send": app.send(SendRequest(chat: app.visibleChat ?? "", text: p[1]))
+            case "calls": await Flow(app).calls(); continue
+            case "dial": Calls.shared.start(p[1], video: false)
+            case "film": Calls.shared.start(p[1], video: true)
+            case "rung": Task { try? await app.api?.act("call", ["action": "ring", "chat": .s(p[1]), "on": false]) }
+            case "answer": Calls.shared.answer()
+            case "shrink": Calls.shared.open = false
+            case "hangup": Calls.shared.hangUp()
             case "wait": await wait(Double(p[1]) ?? 1); continue
             case "scroll": if let t = table() { t.setContentOffset(CGPoint(x: 0, y: CGFloat(Double(p[1]) ?? 0)), animated: false) }
             case "fps": await fps(); continue
+            case "updates": await Flow(app).updates(); continue
+            case "news": app.tab = 1; app.updates = [.chat(p[1])]
+            case "newsinfo": app.tab = 1; app.updates = [.info(p[1])]
             case "custom": await Flow(app).custom(); continue
             case "flow": await Flow(app).run(); continue
             case "offline": await Flow(app).offline(dir); continue
@@ -57,6 +67,9 @@ enum Preview {
         case "bubbles": v = AnyView(BubblesView())
         case "icons": v = AnyView(IconsView())
         case "list": v = AnyView(ListSettings())
+        case "write": v = AnyView(StatusWriter())
+        case "follow": v = AnyView(FollowChannel())
+        case "mystatus": v = AnyView(StatusPreview())
         case "privacy": v = AnyView(PrivacySettings())
         default: v = AnyView(ChattingSettings())
         }
@@ -108,5 +121,17 @@ enum Preview {
         @objc func tick(_ l: CADisplayLink) { if last > 0 { gaps.append(l.timestamp - last) }; last = l.timestamp; k?.resume(); k = nil }
         func frame() async { await withCheckedContinuation { k = $0 } }
         func report() -> String { link?.invalidate(); let s = gaps.sorted(); return String(format: "scroll: %d frames, median %.1f ms, 95th %.1f ms, worst %.1f ms", s.count, s[s.count / 2] * 1000, s[s.count * 95 / 100] * 1000, (s.last ?? 0) * 1000) }
+    }
+}
+
+/// Shows your own status without a tap.
+struct StatusPreview: View {
+    @EnvironmentObject var app: AppModel
+    @State private var mine: [Message] = []
+    var body: some View {
+        ZStack { Color.black; if !mine.isEmpty { StatusView(who: .init(id: app.me, items: mine), start: 0) { _ in } } }
+            .task {
+                do { let l: [Message] = try await app.api!.get("status"); mine = l.filter { $0.mine && !$0.isRevoked }; print("own statuses:", mine.count, mine.map(\.kind)) } catch { print("status failed:", error) }
+            }.toolbar(.hidden, for: .navigationBar)
     }
 }

@@ -73,7 +73,7 @@ struct ChatList: View {
         }
         .navigationTitle("Chats")
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) { Button { app.path.append(.starred) } label: { Image(systemName: "star") }.accessibilityLabel("Starred messages") }
+            ToolbarItem(placement: .navigationBarLeading) { Button { app.push(.starred) } label: { Image(systemName: "star") }.accessibilityLabel("Starred messages") }
             ToolbarItem(placement: .primaryAction) { Button { composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat") }
         }
         .sheet(isPresented: $composing) { NewChat().environmentObject(app) }
@@ -92,7 +92,7 @@ struct ChatList: View {
         }.padding(.horizontal, 14) }.listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)).listRowSeparator(.hidden).listRowBackground(Color.clear)
             .onChange(of: chips.map(\.id)) { if !$0.contains(filter) { filter = "All" } } }
         if filter == "All" && prefs.archivedRow && !app.archived.isEmpty {
-            Button { app.path.append(.archived) } label: {
+            Button { app.push(.archived) } label: {
                 HStack(spacing: 13) { Image(systemName: "archivebox").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Archived").font(.body.weight(.medium)); Spacer(); Text("\(app.archived.count)").font(.footnote).foregroundStyle(Theme.faint) }
             }.listRowBackground(Color.clear)
         }
@@ -103,13 +103,13 @@ struct ChatList: View {
     }
 
     @ViewBuilder private var results: some View {
-        let chats = (app.list + app.archived).filter { app.title($0.jid).localizedCaseInsensitiveContains(q) }
+        let chats = (app.list + app.archived + app.channels).filter { app.title($0.jid).localizedCaseInsensitiveContains(q) }
         let people = app.contacts.values.filter { app.chats[$0.jid] == nil && ($0.name ?? "").localizedCaseInsensitiveContains(q) && !$0.jid.hasSuffix("@lid") }.sorted { $0.name! < $1.name! }.prefix(20)
         if !chats.isEmpty { Section("Chats") { ForEach(chats) { ChatLink(c: $0, deleting: $deleting) } } }
-        if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.path.append(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain).listRowBackground(Color.clear) } } }
+        if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.push(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(p.name ?? "") } }.buttonStyle(.plain).listRowBackground(Color.clear) } } }
         if !found.isEmpty {
             Section("Messages") {
-                ForEach(found, id: \.key) { m in Button { app.jumpTo = m.id; app.path.append(.chat(m.chat)) } label: { FoundRow(m: m, title: app.title(m.chat)) }.buttonStyle(.plain).listRowBackground(Color.clear) }
+                ForEach(found, id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: app.title(m.chat)) }.buttonStyle(.plain).listRowBackground(Color.clear) }
             }
         }
         if chats.isEmpty && people.isEmpty && found.isEmpty { Text("Nothing found").foregroundStyle(Theme.faint).listRowBackground(Color.clear) }
@@ -123,17 +123,21 @@ struct ChatLink: View {
     @Binding var deleting: Chat?
     @EnvironmentObject var app: AppModel
     var body: some View {
-        Button { app.path.append(.chat(c.jid)) } label: { ChatRow(c: c, title: app.title(c.jid), line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
+        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: app.title(c.jid), line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
             .buttonStyle(.plain).listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .listRowBackground(c.isPinned ? Theme.chip.opacity(0.35) : Color.clear)
             .listRowSeparator(Style.shared.look.dividers ? .automatic : .hidden)
-            .swipeActions(edge: .leading, allowsFullSwipe: true) { swipes(Style.shared.prefs.swipeRight) }
-            .swipeActions(edge: .trailing, allowsFullSwipe: Style.shared.prefs.swipeLeft.first != "delete") { swipes(Style.shared.prefs.swipeLeft) }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { swipes(allowed(Style.shared.prefs.swipeRight)) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: Style.shared.prefs.swipeLeft.first != "delete") { swipes(allowed(Style.shared.prefs.swipeLeft)) }
             .contextMenu {
-                Button { app.set(c, "pin", c.isPinned ? 0 : 1) } label: { Label(c.isPinned ? "Unpin" : "Pin", systemImage: "pin") }
-                Button { app.set(c, "archive", c.isArchived ? 0 : 1) } label: { Label(c.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") }
-                MuteMenu(c: c)
-                if !Style.shared.prefs.folders.isEmpty {
+                if c.isChannel {
+                    Button { app.set(c, "mute", c.isMuted ? 0 : -1) } label: { Label(c.isMuted ? "Unmute" : "Mute", systemImage: c.isMuted ? "bell" : "bell.slash") }
+                } else {
+                    Button { app.set(c, "pin", c.isPinned ? 0 : 1) } label: { Label(c.isPinned ? "Unpin" : "Pin", systemImage: "pin") }
+                    Button { app.set(c, "archive", c.isArchived ? 0 : 1) } label: { Label(c.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") }
+                    MuteMenu(c: c)
+                }
+                if !c.isChannel, !Style.shared.prefs.folders.isEmpty {
                     Menu {
                         ForEach(Style.shared.prefs.folders) { f in
                             Button { if let i = Style.shared.prefs.folders.firstIndex(where: { $0.id == f.id }) { if f.chats.contains(c.jid) { Style.shared.prefs.folders[i].chats.removeAll { $0 == c.jid } } else { Style.shared.prefs.folders[i].chats.append(c.jid) } } } label: {
@@ -142,9 +146,11 @@ struct ChatLink: View {
                         }
                     } label: { Label("Lists", systemImage: "folder") }
                 }
-                Button(role: .destructive) { deleting = c } label: { Label("Delete chat", systemImage: "trash") }
+                Button(role: .destructive) { deleting = c } label: { Label(c.isChannel ? "Unfollow" : "Delete chat", systemImage: c.isChannel ? "xmark" : "trash") }
             }
     }
+
+    private func allowed(_ l: [String]) -> [String] { c.isChannel ? l.filter { ["mute", "delete"].contains($0) || $0 == "read" && c.hasUnread } : l }
 
     private func swipes(_ l: [String]) -> some View {
         ForEach(Array(l.enumerated()), id: \.element) { i, a in
@@ -154,7 +160,7 @@ struct ChatLink: View {
                 case "pin": Button { app.set(c, "pin", c.isPinned ? 0 : 1) } label: { Label(c.isPinned ? "Unpin" : "Pin", systemImage: c.isPinned ? "pin.slash" : "pin") }
                 case "archive": Button { app.set(c, "archive", c.isArchived ? 0 : 1) } label: { Label(c.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") }
                 case "mute": Button { app.set(c, "mute", c.isMuted ? 0 : -1) } label: { Label(c.isMuted ? "Unmute" : "Mute", systemImage: c.isMuted ? "bell" : "bell.slash") }
-                default: Button { deleting = c } label: { Label("Delete", systemImage: "trash") }
+                default: Button { deleting = c } label: { Label(c.isChannel ? "Unfollow" : "Delete", systemImage: c.isChannel ? "xmark" : "trash") }
                 }
             }.tint(a == "delete" ? .red : i == 0 ? Theme.accent : .gray)
         }
@@ -165,6 +171,7 @@ struct ChatLink: View {
         if let d = UserDefaults.standard.string(forKey: "draft|" + c.jid) { return d }
         guard let l = c.last else { return "" }
         let text = l.kind == "system" ? app.systemText(l.text ?? "") : describe(kind: l.kind, text: app.systemText(l.text ?? "", at: true), file: l.file, revoked: l.revoked ?? false)
+        if c.isChannel { return text }
         return c.isGroup && l.kind != "system" && !(l.fromMe ?? false) ? app.name(l.sender) + ": " + text : text
     }
 }
@@ -233,7 +240,7 @@ struct Starred: View {
     @EnvironmentObject var app: AppModel
     @State private var list: [Message]?
     var body: some View {
-        List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.path.append(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain) }
+        List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain) }
             .listStyle(.plain).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
             .overlay { if let list, list.isEmpty { Text("Hold a message and tap Star to keep it here.").foregroundStyle(Theme.faint) } }
             .task { do { list = try await app.api?.get("starred") } catch { app.toast = error.localizedDescription } }
@@ -291,117 +298,6 @@ struct NewGroup: View {
         Task {
             defer { busy = false }
             do { let c: Chat = try await api.post("group", GroupRequest(action: "create", name: name, members: picked)); done(); app.show(chat: c.jid) } catch { app.toast = error.localizedDescription }
-        }
-    }
-}
-
-// MARK: status
-
-struct StatusList: View {
-    @EnvironmentObject var app: AppModel
-    @State private var all: [Message]?
-    @State private var watching: Who?
-    @State private var seen = Set(UserDefaults.standard.stringArray(forKey: "seen") ?? [])
-    struct Who: Identifiable { var id: String; var items: [Message] }
-
-    private var people: [Who] {
-        Dictionary(grouping: all ?? [], by: \.sender).map { Who(id: $0, items: $1) }.sorted { (new($0) ? 1 : 0, $0.items.last!.ts) > (new($1) ? 1 : 0, $1.items.last!.ts) }
-    }
-    private func new(_ w: Who) -> Bool { w.items.contains { !seen.contains($0.id) } }
-
-    var body: some View {
-        List(people) { w in
-            Button { watching = w } label: {
-                HStack(spacing: 13) {
-                    Avatar(jid: w.id, size: 50).padding(4).overlay(Circle().stroke(new(w) ? Theme.accent : Theme.chip, lineWidth: 2.5))
-                    VStack(alignment: .leading) { Text(app.name(w.id)).font(.body.weight(.semibold)); Text("\(Clock.full(w.items.last!.date)) · \(w.items.count)").font(.subheadline).foregroundStyle(Theme.faint) }
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).listRowBackground(Color.clear)
-        }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.bar).navigationTitle("Status")
-        .overlay { if let all, all.isEmpty { Text("No updates in the last 24 hours").foregroundStyle(Theme.faint) } else if all == nil { ProgressView() } }
-        .task { await load() }.refreshable { await load() }
-        .fullScreenCover(item: $watching) { w in
-            StatusView(who: w, start: w.items.firstIndex { !seen.contains($0.id) } ?? 0) { m in
-                guard seen.insert(m.id).inserted else { return }
-                UserDefaults.standard.set(Array(seen.intersection(Set((all ?? []).map(\.id)))), forKey: "seen")
-                if !Style.shared.prefs.hideRead { Task { try? await app.api?.act("seen", ["id": .s(m.id)]) } }
-            }.environmentObject(app)
-        }
-    }
-    private func load() async { if let l: [Message] = try? await app.api?.get("status") { all = l } else if all == nil { all = [] } }
-}
-
-struct StatusView: View {
-    let who: StatusList.Who
-    @State var at: Int
-    let seen: (Message) -> Void
-    @EnvironmentObject var app: AppModel
-    @Environment(\.dismiss) var dismiss
-    @State private var part = 0.0
-    @State private var reply = ""
-    @FocusState private var typing: Bool
-    private let tick = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
-
-    init(who: StatusList.Who, start: Int, seen: @escaping (Message) -> Void) { self.who = who; _at = State(initialValue: start); self.seen = seen }
-
-    var body: some View {
-        let m = who.items[at]
-        ZStack {
-            Color.black.ignoresSafeArea()
-            Group {
-                switch m.kind {
-                case "image": StatusPhoto(m: m).id(m.id)
-                case "video", "ptv": VideoPage(m: m, showing: true).id(m.id)
-                default: ZStack { Theme.color(for: m.id).opacity(0.55); Text(m.body.isEmpty ? app.summary(m) : m.body).font(.title.weight(.medium)).multilineTextAlignment(.center).padding(30) }.ignoresSafeArea()
-                }
-            }
-            HStack(spacing: 0) {
-                Color.clear.contentShape(Rectangle()).onTapGesture { typing ? (typing = false) : step(-1) }.accessibilityLabel("Previous").accessibilityAddTraits(.isButton)
-                Color.clear.contentShape(Rectangle()).onTapGesture { typing ? (typing = false) : step(1) }.accessibilityLabel("Next").accessibilityAddTraits(.isButton)
-            }.padding(.vertical, 90)
-            VStack(spacing: 10) {
-                HStack(spacing: 4) { ForEach(who.items.indices, id: \.self) { i in GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(.white.opacity(0.35)); Capsule().fill(.white).frame(width: g.size.width * (i < at ? 1 : i == at ? part : 0)) } }.frame(height: 3) } }
-                HStack { Avatar(jid: who.id, size: 36); VStack(alignment: .leading) { Text(app.name(who.id)).font(.subheadline.weight(.semibold)); Text(Clock.full(m.date)).font(.caption).opacity(0.8) }; Spacer(); Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Close") }
-                Spacer()
-                if m.kind != "text" && !m.body.isEmpty { Text(m.body).multilineTextAlignment(.center).padding(10).background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10)) }
-                if !m.mine {
-                    HStack {
-                        TextField("", text: $reply, prompt: Text("Reply").foregroundColor(.white.opacity(0.7))).focused($typing).padding(.horizontal, 16).padding(.vertical, 11).background(.black.opacity(0.4), in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.5)))
-                        if !reply.isEmpty { Button { send(m) } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(Theme.onAccent).frame(width: 42, height: 42).background(Theme.accent, in: Circle()) }.accessibilityLabel("Send") }
-                    }
-                }
-            }.foregroundStyle(.white).padding(12)
-        }
-        .onAppear { seen(m) }
-        .onReceive(tick) { _ in
-            guard !typing else { return }
-            part += 0.05 / Double(m.kind == "video" ? max(m.media?.duration ?? 10, 3) + 1 : 6)
-            if part >= 1 { step(1) }
-        }
-    }
-    private func step(_ d: Int) {
-        part = 0
-        if at + d >= who.items.count { return dismiss() }
-        at = max(0, at + d)
-        seen(who.items[at])
-    }
-    private func send(_ m: Message) {
-        let q = SendRequest(chat: who.id, text: reply, quote: Ref(chat: statusChat, id: m.id))
-        var p = Message(id: q.id, chat: who.id, sender: app.me, ts: 0, kind: "text", status: 0, seq: 0)
-        p.quote = Quote(id: m.id, sender: m.sender, kind: m.kind, text: app.summary(m), chat: statusChat)
-        app.send(q, preview: p)
-        reply = ""
-        typing = false
-        app.toast = "Reply sent"
-    }
-    private struct StatusPhoto: View {
-        let m: Message
-        @EnvironmentObject var app: AppModel
-        @State private var image: UIImage?
-        var body: some View {
-            Group { if let i = image ?? app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: i).resizable().scaledToFit().blur(radius: image == nil ? 10 : 0) } else { ProgressView().tint(.white) } }
-                .task { image = try? await app.files.image(m, side: 2400, app.api) }
         }
     }
 }

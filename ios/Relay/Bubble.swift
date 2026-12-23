@@ -27,7 +27,7 @@ struct RowView: View {
                 if faces { if row.last { Avatar(jid: m.sender, size: 28) } else { Color.clear.frame(width: 28, height: 1) } }
                 VStack(alignment: right ? .trailing : .leading, spacing: 0) {
                     Bubble(m: m, row: row, chat: chat, right: right, open: open)
-                    if let r = m.reactions, !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
+                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = m.reactions, !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8) }
                 }
                 if !right { Spacer(minLength: look.margin) }
             }
@@ -40,6 +40,17 @@ struct RowView: View {
     private func pill(_ s: String) -> some View {
         Text(s).font(.caption.weight(.medium)).multilineTextAlignment(.center).foregroundStyle(Theme.faint)
             .padding(.horizontal, 12).padding(.vertical, 5).background(Theme.chip, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, 36).frame(maxWidth: .infinity)
+    }
+
+    /// Channels only say how many reacted, not who.
+    private func counts(_ c: [String: Int]) -> some View {
+        let top = c.sorted { ($0.value, $1.key) > ($1.value, $0.key) }, total = c.values.reduce(0, +)
+        return HStack(spacing: 3) {
+            Text(top.prefix(4).map(\.key).joined()).font(.footnote)
+            Text(total.formatted(.number.notation(.compactName))).font(.caption2.weight(.medium)).foregroundStyle(Theme.faint)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.theirs, in: Capsule()).overlay(Capsule().stroke(Theme.canvas, lineWidth: 1.5))
+        .accessibilityLabel("\(total) reactions")
     }
 
     private func reactions(_ r: [Reaction]) -> some View {
@@ -144,14 +155,16 @@ struct Meta: View {
     @Environment(\.ink) var ink
     @ObservedObject private var style = Style.shared
 
+    static func views(_ n: Int) -> String { n.formatted(.number.notation(.compactName)) }
     static func spacer(_ m: Message) -> String {
-        Clock.time(m.date).replacingOccurrences(of: " ", with: "\u{00A0}") + (m.edited ?? false ? "\u{00A0}Edited" : "") + (m.isStarred ? "\u{00A0}★" : "") + (m.mine ? "\u{00A0}\u{00A0}✓✓" : "")
+        Clock.time(m.date).replacingOccurrences(of: " ", with: "\u{00A0}") + (m.edited ?? false ? "\u{00A0}Edited" : "") + (m.isStarred ? "\u{00A0}★" : "") + (m.views.map { "\u{00A0}\u{00A0}\u{00A0}\u{00A0}" + Meta.views($0) } ?? "") + (m.mine ? "\u{00A0}\u{00A0}✓✓" : "")
     }
 
     var body: some View {
         HStack(spacing: 3) {
             if m.isStarred { Image(systemName: "star.fill").font(.system(size: 8)) }
             if m.edited ?? false { Text("Edited") }
+            if let v = m.views { Image(systemName: "eye").font(.system(size: 9)); Text(Meta.views(v)).padding(.trailing, 2).accessibilityLabel("\(v) views") }
             Text(Clock.time(m.date))
             if m.mine { Ticks(status: m.status, light: light) }
         }
@@ -456,7 +469,7 @@ struct ContactView: View {
                     Avatar(jid: n.jid ?? c.name, size: 38, label: c.name)
                     VStack(alignment: .leading) { Text(c.name).font(.subheadline.weight(.medium)); if let s = n.shown { Text(s).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint)) } }
                     Spacer(minLength: 0)
-                    if let j = n.jid { Button("Message") { app.path.append(.chat(j)) }.font(.footnote.weight(.semibold)).buttonStyle(.borderless).foregroundStyle(tint) }
+                    if let j = n.jid { Button("Message") { app.push(.chat(j)) }.font(.footnote.weight(.semibold)).buttonStyle(.borderless).foregroundStyle(tint) }
                 }
             }
             HStack { Spacer(); Meta(m: m) }

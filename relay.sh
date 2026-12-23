@@ -16,6 +16,7 @@ usage() {
 ./relay.sh status     is it running?
 ./relay.sh pair       show the pairing code for the phone here
 ./relay.sh logs       follow the log
+./relay.sh push       turn on notifications: push <AuthKey_….p8> <team ID>
 ./relay.sh update     get the newest WhatsApp protocol code, test it, and restart
 ./relay.sh uninstall  stop it and remove it from login (your chats stay on disk)
 U
@@ -71,6 +72,11 @@ case ${1:-} in
   stop) stop; print "Relay is stopped." ;;
   status) if running; then print "Relay is running."; tail -3 "$DIR/relay.log"; else print "Relay is not running."; exit 1; fi ;;
   pair) "$BIN" -dir "$DIR" pair 2>/dev/null ;;
+  push)
+    [[ -n $3 ]] || { print "Usage: ./relay.sh push ~/Downloads/AuthKey_ABC1234567.p8 TEAMID1234"; exit 1; }
+    build; "$BIN" -dir "$DIR" push "$2" "$3" "${4:-$(sed -n 's/^RELAY_BUNDLE_ID *= *//p' ios/Signing.xcconfig)}" 2>&1 | sed 's/^[0-9/]* [0-9:]* //'
+    (( ${pipestatus[1]} == 0 )) || exit 1
+    start ;;
   logs) tail -n 60 -f "$DIR/relay.log" ;;
   update)
     cp server/go.mod server/go.mod.old; cp server/go.sum server/go.sum.old

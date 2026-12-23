@@ -32,7 +32,7 @@ struct ChatView: View {
                 if away { downButton }
             }
             if record?.readOnly ?? false {
-                Text("Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
+                Text(record?.isChannel ?? false ? "Only this channel's admins can post." : "Only admins can send messages here, or you're no longer in this group.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(14).frame(maxWidth: .infinity).background(Theme.bar)
             } else { Composer(chat: chat, focus: $typing) }
         }
         .background(WallpaperView(w: Style.shared.wallpaper(chat.jid)).ignoresSafeArea())
@@ -41,6 +41,7 @@ struct ChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
+            if callable { ToolbarItem(placement: .primaryAction) { CallMenu(jid: chat.jid) } }
             ToolbarItem(placement: .primaryAction) { Button { searching = true } label: { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search this chat") }
         }
         .onAppear { chat.visible = true }.onDisappear { chat.visible = false }
@@ -62,8 +63,10 @@ struct ChatView: View {
 
     private func canRevoke(_ m: Message) -> Bool { m.mine && !m.isRevoked && m.status > Status.pending && m.date.timeIntervalSinceNow > -60 * 3600 }
 
+    private var callable: Bool { Style.shared.prefs.callButton && chat.jid != app.me && record?.isChannel != true && record?.readOnly != true }
+
     private var header: some View {
-        Button { typing = false; app.path.append(.info(chat.jid)) } label: {
+        Button { typing = false; app.push(.info(chat.jid)) } label: {
             HStack(spacing: 9) {
                 Avatar(jid: chat.jid, size: 34)
                 VStack(alignment: .leading, spacing: 0) {
@@ -83,6 +86,7 @@ struct ChatView: View {
             if p.online { return "online" }
             if let l = p.lastSeen { return "last seen \(Clock.full(l))" }
         }
+        if let c = record, c.isChannel { return followers(c.followers) }
         return record?.isGroup ?? false ? "Tap for group details" : nil
     }
 
@@ -110,7 +114,7 @@ struct ChatView: View {
         case .info: info = m
         case .delete: deleting = m
         case .retry: app.retry(m)
-        case .privately: app.path.append(.chat(m.sender))
+        case .privately: app.push(.chat(m.sender))
         case .emoji: showEmoji = m
         }
     }
@@ -129,6 +133,9 @@ struct HoldMenu: View {
         let m = held.m
         if m.status == Status.failed && m.mine { return [(.retry, "Try again", "arrow.clockwise"), (.copy, "Copy", "doc.on.doc"), (.delete, "Delete", "trash")] }
         if m.isRevoked || m.kind == "unsupported" { return [(.delete, "Delete", "trash")] }
+        if m.post != nil {
+            return (m.body.isEmpty ? [] : [(.copy, "Copy", "doc.on.doc")]) + (m.kind == "poll" ? [] : [(.forward, "Forward", "arrowshape.turn.up.right")]) + (m.mine ? [(.delete, "Delete", "trash")] : [])
+        }
         var out: [(Action, String, String)] = [(.reply, "Reply", "arrowshape.turn.up.left")]
         if chat.jid.hasSuffix("@g.us") && !m.mine { out.append((.privately, "Message privately", "person")) }
         if !m.body.isEmpty { out.append((.copy, "Copy", "doc.on.doc")) }
@@ -207,11 +214,11 @@ struct MessageInfo: View {
                 Section { Text(app.summary(m)).lineLimit(4); LabeledContent("Sent", value: Clock.full(m.date)) }
                 if let list {
                     let read = list.filter { ($0.read ?? 0) > 0 }, got = list.filter { ($0.read ?? 0) == 0 }
-                    if !read.isEmpty { Section("Read by") { ForEach(read) { row($0, $0.read) } } }
+                    if !read.isEmpty { Section(m.chat == statusChat ? "Viewed" : "Read by") { ForEach(read) { row($0, $0.read) } } }
                     if !got.isEmpty { Section("Delivered to") { ForEach(got) { row($0, $0.delivered) } } }
-                    if list.isEmpty { Text("No delivery details for this message.").foregroundStyle(Theme.faint) }
+                    if list.isEmpty { Text(m.chat == statusChat ? "Nobody has seen this yet." : "No delivery details for this message.").foregroundStyle(Theme.faint) }
                 } else { ProgressView() }
-            }.navigationTitle("Message info").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+            }.navigationTitle(m.chat == statusChat ? "Seen by" : "Message info").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
         }.task { list = (try? await app.api?.get("receipts", ["chat": m.chat, "id": m.id])) ?? [] }
     }
     private func row(_ r: ReceiptInfo, _ t: Int64?) -> some View {

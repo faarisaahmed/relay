@@ -371,9 +371,10 @@ struct ChattingSettings: View {
                 Toggle("Sticker button", isOn: $style.prefs.stickerButton)
                 Toggle("Camera button", isOn: $style.prefs.cameraButton)
             }
+            Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
             Section("Tabs") {
-                Toggle("Show Status", isOn: $style.prefs.statusTab)
-                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Status").tag(1) } }
+                Toggle("Show Updates", isOn: $style.prefs.statusTab)
+                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) } }
             }
         }.listRowBackground(Theme.theirs) }.themed()
         .navigationTitle("Chatting").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)

@@ -66,7 +66,7 @@ final class ChatModel: ObservableObject {
 
     func connected() {
         if !loaded { Task { await open() } }
-        if !jid.hasSuffix("@g.us") { app.signal("watch", jid) }
+        if app.chats[jid]?.isChannel ?? false { let j = jid; Task { try? await app.api?.act("channel/open", ["chat": .s(j)]) } } else if !jid.hasSuffix("@g.us") { app.signal("watch", jid) }
     }
 
     private func merge(_ list: [Message]) {
@@ -198,6 +198,12 @@ final class ChatModel: ObservableObject {
             var r = (messages[i].reactions ?? []).filter { $0.sender != app.me }
             if !next.isEmpty { r.append(Reaction(emoji: next, sender: app.me)) }
             messages[i].reactions = r
+            if messages[i].post != nil {
+                var c = messages[i].counts ?? [:]
+                if let mine { c[mine] = (c[mine] ?? 1) > 1 ? c[mine]! - 1 : nil }
+                if !next.isEmpty { c[next, default: 0] += 1 }
+                messages[i].counts = c
+            }
             build()
         }
         act("react", m, ["emoji": .s(next)])

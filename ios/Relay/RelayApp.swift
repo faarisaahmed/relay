@@ -19,6 +19,7 @@ struct RelayApp: App {
                 .task { await Preview.run(app) }
                 #endif
                 .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
+                .overlay { CallCover().environmentObject(app) }
                 .overlay(alignment: .top) { Toast(text: $app.toast) }
         }
         .onChange(of: phase) { p in
@@ -26,7 +27,7 @@ struct RelayApp: App {
             case .active: app.start()
             case .background:
                 if lock { locked = true }
-                app.stop() // so the Mac knows to send notifications
+                if Calls.shared.call == nil { app.stop() } // so the Mac knows to send notifications
                 app.cache.flush()
                 style.save()
             default: break
@@ -39,25 +40,41 @@ struct Root: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         if !app.paired { PairView() } else {
+            VStack(spacing: 0) {
+            CallBar()
             TabView(selection: $app.tab) {
                 Group {
                 NavigationStack(path: $app.path) {
                     Group { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
-                        .navigationDestination(for: Route.self) { r in
-                            switch r {
-                            case .chat(let j): ChatView(jid: j, app: app).id(j)
-                            case .info(let j): InfoView(jid: j)
-                            case .archived: Archived()
-                            case .starred: Starred()
-                            case .gallery(let j): Gallery(jid: j)
-                            }
-                        }
+                        .navigationDestination(for: Route.self) { Page(route: $0) }
                 }
                 .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0).badge(app.list.filter { $0.hasUnread && !$0.isMuted }.count)
-                if Style.shared.prefs.statusTab { NavigationStack { StatusList() }.tabItem { Label("Status", systemImage: "circle.dashed") }.tag(1) }
+                if Style.shared.prefs.statusTab { NavigationStack(path: $app.updates) { UpdatesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Updates", systemImage: "circle.dashed") }.tag(1) }
                 NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
                 }.toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
             }
+            }
+        }
+    }
+}
+
+struct CallCover: View {
+    @ObservedObject private var calls = Calls.shared
+    var body: some View {
+        ZStack { if calls.open { CallScreen().transition(.move(edge: .bottom)) } }.animation(.easeOut(duration: 0.25), value: calls.open)
+    }
+}
+
+struct Page: View {
+    let route: Route
+    @EnvironmentObject var app: AppModel
+    var body: some View {
+        switch route {
+        case .chat(let j): ChatView(jid: j, app: app).id(j)
+        case .info(let j): if j.hasSuffix("@newsletter") { ChannelPage(jid: j) } else { InfoView(jid: j) }
+        case .archived: Archived()
+        case .starred: Starred()
+        case .gallery(let j): Gallery(jid: j)
         }
     }
 }
@@ -95,6 +112,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
+        Calls.shared.listen()
         let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])
@@ -104,10 +122,12 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
 
     func application(_ a: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken t: Data) {
         let hex = t.map { String(format: "%02x", $0) }.joined()
-        // Builds installed directly use Apple's test push service.
-        let dev = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision").flatMap { try? String(contentsOfFile: $0, encoding: .isoLatin1) }?.contains("<string>development</string>") ?? false
+        let dev = Self.development
         Task { @MainActor in try? await AppModel.shared.api?.act("device", ["token": .s(hex), "sandbox": .b(dev)]) }
     }
+
+    /// Builds installed directly use Apple's test push service.
+    static let development = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision").flatMap { try? String(contentsOfFile: $0, encoding: .isoLatin1) }?.contains("<string>development</string>") ?? false
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
         let chat = n.request.content.userInfo["chat"] as? String

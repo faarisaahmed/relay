@@ -10,7 +10,7 @@ Your WhatsApp chats on an iPhone, through a Mac that stays on. The Mac is a link
 2. **Link WhatsApp:** in WhatsApp on your phone, open Settings > Linked Devices > Link a Device and scan the first code.
 3. **Install the app** (below), open it and scan the second code.
 
-> **Do step 2 while WhatsApp still opens on your phone.** WhatsApp also signs out linked devices when the main phone hasn't used WhatsApp for 14 days, so it has to keep opening on some phone.
+> **Do step 2 while WhatsApp still opens on your phone.** WhatsApp also signs out linked devices after a while without use (reportedly 14 days without opening it on the main phone), so it has to keep opening on some phone.
 
 `./relay.sh` lists the other commands. If WhatsApp ever refuses the bridge as outdated, run `./relay.sh update`.
 
@@ -40,6 +40,8 @@ Settings > Customize in the app:
 - **Look:** 11 themes, your own colors for light and dark, wallpapers (patterns or a photo), fonts, text size, bubble shape and spacing, 8 app icons. Save themes and share them as a code.
 - **Chat list:** photo size, previews, filters, your own lists of chats, swipe actions.
 - **Chatting and gestures:** quick reactions, double-tap, return key, buttons, tabs.
+- **Calls:** voice and video, through the iPhone's own call screen. Group calls are voice only.
+- **Updates tab:** post text, photo and video statuses, see who viewed them, and follow channels.
 - **Privacy:** Face ID, read receipts, typing and online status.
 
 For one chat, open its details to set a wallpaper or a name only you see.
@@ -48,18 +50,25 @@ For one chat, open its details to set a wallpaper or a name only you see.
 
 Install Tailscale on the Mac and the iPhone, then run `./relay.sh start`. Open the app once at home so it learns the new address. Any other route works too: set `"publicURL"` in the config file to its https address.
 
-## Notifications when the app is closed
+## Notifications and calls when the app is closed
 
-These need a paid Apple developer account. At developer.apple.com, make a key with Apple Push Notifications enabled, save the `.p8` file on the Mac, and add this to `~/Library/Application Support/Relay/config.json`, then run `./relay.sh start`:
+These need a paid Apple developer account. At developer.apple.com, make a key with Apple Push Notifications enabled and download the `.p8` file. Your team ID is under Membership details. Then run:
 
-    "apns": { "keyFile": "/path/AuthKey_ABC.p8", "keyID": "ABC", "teamID": "YOURTEAM", "bundleID": "your.bundle.id", "hideContent": false }
+    ./relay.sh push ~/Downloads/AuthKey_ABC1234567.p8 TEAMID1234
 
-Message text passes through Apple's servers to reach you. With `hideContent` set to true, alerts don't include it.
+Message text passes through Apple's servers to reach you. To leave it out, set `"hideContent": true` in `~/Library/Application Support/Relay/config.json` and run `./relay.sh start`.
+
+## Your main WhatsApp device
+
+A Mac can't be the main device, only a linked one. The account has to stay registered in WhatsApp on a phone, or on an iPad where WhatsApp offers that. If your iPhone can't run WhatsApp any more, move the number to another device, such as a spare Android phone, then link this Mac to it. Open WhatsApp there every week or so to keep the link alive.
+
+If WhatsApp says your iPhone needs an iOS update, take it seriously: old versions are being attacked through websites, and an attacker could read Relay too.
 
 ## Limits
 
-- No voice or video calls. Incoming calls are listed.
-- You can view and reply to statuses, not post them.
+- Calls are new and rely on a reverse-engineered library. Group calls have sound only, and calls need the app to be open unless you set up notifications.
+- Channels are followed by link; there's no directory to search.
+- View-once photos open only on the main phone. WhatsApp doesn't send them to linked devices.
 - This is an unofficial client. WhatsApp's terms don't allow those, and accounts can be restricted for it.
 - The pairing code gives full access to your chats. Unlinking from the app's Settings erases the Mac's copy.
 

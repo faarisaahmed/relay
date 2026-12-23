@@ -114,6 +114,7 @@ struct Prefs: Codable, Equatable {
     var stickerButton = true
     var cameraButton = true
     var statusTab = true
+    var callButton = true
     var startTab = 0
     var filters = ["All", "Unread", "Groups"]
     var archivedRow = true
