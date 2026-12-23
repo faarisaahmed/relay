@@ -16,28 +16,61 @@ const (
 const statusChat = "status@broadcast"
 
 type Message struct {
-	ID        string        `json:"id"`
-	Chat      string        `json:"chat"`
-	Sender    string        `json:"sender"`
-	FromMe    bool          `json:"fromMe,omitempty"`
-	TS        int64         `json:"ts"` // milliseconds, unique within a chat
-	Kind      string        `json:"kind"`
-	Text      string        `json:"text,omitempty"`
-	Status    int           `json:"status"`
-	Media     *Media        `json:"media,omitempty"`
-	Quote     *Quote        `json:"quote,omitempty"`
-	Reactions []Reaction    `json:"reactions,omitempty"`
-	Mentions  []string      `json:"mentions,omitempty"`
-	Poll      *Poll         `json:"poll,omitempty"`
-	Location  *Location     `json:"location,omitempty"`
-	Contacts  []ContactCard `json:"contacts,omitempty"`
-	Link      *Link         `json:"link,omitempty"`
-	Edited    bool          `json:"edited,omitempty"`
-	Revoked   bool          `json:"revoked,omitempty"`
-	Starred   bool          `json:"starred,omitempty"`
-	Forwarded bool          `json:"forwarded,omitempty"`
-	ViewOnce  bool          `json:"viewOnce,omitempty"`
-	Seq       int64         `json:"seq"`
+	ID        string         `json:"id"`
+	Chat      string         `json:"chat"`
+	Sender    string         `json:"sender"`
+	FromMe    bool           `json:"fromMe,omitempty"`
+	TS        int64          `json:"ts"` // milliseconds, unique within a chat
+	Kind      string         `json:"kind"`
+	Text      string         `json:"text,omitempty"`
+	Status    int            `json:"status"`
+	Media     *Media         `json:"media,omitempty"`
+	Quote     *Quote         `json:"quote,omitempty"`
+	Reactions []Reaction     `json:"reactions,omitempty"`
+	Mentions  []string       `json:"mentions,omitempty"`
+	Poll      *Poll          `json:"poll,omitempty"`
+	Location  *Location      `json:"location,omitempty"`
+	Contacts  []ContactCard  `json:"contacts,omitempty"`
+	Link      *Link          `json:"link,omitempty"`
+	Edited    bool           `json:"edited,omitempty"`
+	Revoked   bool           `json:"revoked,omitempty"`
+	Starred   bool           `json:"starred,omitempty"`
+	Forwarded bool           `json:"forwarded,omitempty"`
+	ViewOnce  bool           `json:"viewOnce,omitempty"`
+	Color     uint32         `json:"color,omitempty"`  // background of a text status, ARGB
+	Post      int            `json:"post,omitempty"`   // number of a channel post
+	Views     int            `json:"views,omitempty"`  // how often a channel post was seen
+	Counts    map[string]int `json:"counts,omitempty"` // reactions to a channel post
+	Pinned    int64          `json:"pinned,omitempty"` // pinned for everyone until then, ms
+	Event     *Event         `json:"event,omitempty"`
+	Invite    *Invite        `json:"invite,omitempty"`
+	Everyone  bool           `json:"everyone,omitempty"` // mentions the whole group
+	Opened    bool           `json:"opened,omitempty"`   // a view-once message that was looked at
+	Replies   int            `json:"replies,omitempty"`  // in the thread under an announcement
+	Seq       int64          `json:"seq"`
+}
+
+// Event is something people can say they're coming to.
+type Event struct {
+	Name     string   `json:"name"`
+	Desc     string   `json:"desc,omitempty"`
+	Start    int64    `json:"start"` // ms
+	End      int64    `json:"end,omitempty"`
+	Place    string   `json:"place,omitempty"`
+	Link     string   `json:"link,omitempty"`
+	Canceled bool     `json:"canceled,omitempty"`
+	Going    []string `json:"going,omitempty"`
+	Maybe    []string `json:"maybe,omitempty"`
+	No       []string `json:"no,omitempty"`
+}
+
+// Invite asks you into a group, sent as a message.
+type Invite struct {
+	JID       string `json:"jid"`
+	Name      string `json:"name"`
+	Code      string `json:"code"`
+	Expires   int64  `json:"expires,omitempty"`
+	Community bool   `json:"community,omitempty"`
 }
 
 type Media struct {
@@ -71,6 +104,8 @@ type Poll struct {
 	Name    string       `json:"name"`
 	Multi   bool         `json:"multi,omitempty"`
 	Options []PollOption `json:"options"`
+	End     int64        `json:"end,omitempty"`  // ms, no votes after this
+	Hide    bool         `json:"hide,omitempty"` // who voted for what stays private
 }
 
 type PollOption struct {
@@ -126,7 +161,12 @@ type Chat struct {
 	Ephemeral    uint32 `json:"ephemeral,omitempty"` // seconds
 	ReadOnly     bool   `json:"readOnly,omitempty"`
 	ReadTS       int64  `json:"readTs,omitempty"`
-	Avatar       string `json:"avatar,omitempty"` // picture version, changes when the photo does
+	Channel      bool   `json:"channel,omitempty"`
+	Followers    int    `json:"followers,omitempty"`
+	Community    bool   `json:"community,omitempty"` // holds groups, has no messages
+	Parent       string `json:"parent,omitempty"`    // the community this group belongs to
+	News         bool   `json:"news,omitempty"`      // a community's announcements
+	Avatar       string `json:"avatar,omitempty"`    // picture version, changes when the photo does
 	Seq          int64  `json:"seq"`
 }
 
@@ -142,6 +182,7 @@ type Member struct {
 	JID   string `json:"jid"`
 	Admin bool   `json:"admin,omitempty"`
 	Owner bool   `json:"owner,omitempty"`
+	Tag   string `json:"tag,omitempty"` // what they call their role in this group
 }
 
 type Group struct {
@@ -154,6 +195,11 @@ type Group struct {
 	Locked    bool     `json:"locked,omitempty"`
 	Ephemeral uint32   `json:"ephemeral,omitempty"`
 	LID       bool     `json:"lid,omitempty"` // members are addressed by hidden id
+	Community bool     `json:"community,omitempty"`
+	Parent    string   `json:"parent,omitempty"`
+	News      bool     `json:"news,omitempty"`
+	Approval  bool     `json:"approval,omitempty"` // admins let new people in
+	AddAll    bool     `json:"addAll,omitempty"`   // any member can add people
 	Members   []Member `json:"members"`
 }
 

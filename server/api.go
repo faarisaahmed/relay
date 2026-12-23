@@ -67,6 +67,7 @@ type target struct {
 	Phone    string   `json:"phone"`
 	Token    string   `json:"token"`
 	Sandbox  bool     `json:"sandbox"`
+	Calls    bool     `json:"calls"`
 }
 
 // Routes is the API the phone uses. Everything needs the pairing token.
@@ -139,9 +140,49 @@ func (a *App) Routes() http.Handler {
 	on("GET /v1/status", quick, func(context.Context, *http.Request) (any, error) {
 		return a.store.Statuses(nowMS() - 24*3600*1000)
 	})
+	on("GET /v1/channel", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.Channel(ctx, r.URL.Query().Get("q"))
+	})
+	act("/v1/channel/open", func(ctx context.Context, t *target) (any, error) { return nil, a.OpenChannel(ctx, t.Chat) })
+	act("/v1/channel/follow", func(ctx context.Context, t *target) (any, error) { return a.Follow(ctx, t.Chat, t.On) })
 	on("GET /v1/stickers", quick, func(context.Context, *http.Request) (any, error) { return a.store.RecentStickers() })
 	on("GET /v1/receipts", quick, func(_ context.Context, r *http.Request) (any, error) {
 		return a.store.Receipts(r.URL.Query().Get("chat"), r.URL.Query().Get("id"))
+	})
+	on("GET /v1/pins", quick, func(_ context.Context, r *http.Request) (any, error) {
+		return a.store.Pins(r.URL.Query().Get("chat"), nowMS())
+	})
+	act("/v1/pin", func(ctx context.Context, t *target) (any, error) { return nil, a.Pin(ctx, t.Chat, t.ID, t.Value) })
+	act("/v1/rsvp", func(ctx context.Context, t *target) (any, error) { return nil, a.RSVP(ctx, t.Chat, t.ID, t.Action) })
+	act("/v1/event/cancel", func(ctx context.Context, t *target) (any, error) { return nil, a.CancelEvent(ctx, t.Chat, t.ID) })
+	act("/v1/opened", func(ctx context.Context, t *target) (any, error) { return nil, a.OpenedOnce(ctx, t.Chat, t.ID) })
+	on("GET /v1/community", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		return a.Community(ctx, r.URL.Query().Get("jid"))
+	})
+	on("GET /v1/invite", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		q := r.URL.Query()
+		return a.Invitation(ctx, q.Get("code"), q.Get("chat"), q.Get("id"))
+	})
+	act("/v1/join", func(ctx context.Context, t *target) (any, error) { return a.Join(ctx, t.Text, t.Chat, t.ID) })
+	on("GET /v1/catchup", quick, func(context.Context, *http.Request) (any, error) { return a.CatchUp() })
+	on("GET /v1/later", quick, func(_ context.Context, r *http.Request) (any, error) { return a.store.Later(r.URL.Query().Get("chat")) })
+	act("/v1/later", func(ctx context.Context, t *target) (any, error) {
+		return nil, a.ChangeLater(ctx, t.ID, t.Action, t.Value)
+	})
+	on("GET /v1/health", quick, func(ctx context.Context, _ *http.Request) (any, error) { return a.Health(ctx), nil })
+	act("/v1/profile", func(ctx context.Context, t *target) (any, error) { return nil, a.SetProfile(ctx, t.Action, t.Text) })
+	on("POST /v1/photo", 60*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
+		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+		if err != nil {
+			return nil, errors.New("the upload was interrupted")
+		}
+		return nil, a.SetPhoto(ctx, r.URL.Query().Get("jid"), b)
+	})
+	mux.HandleFunc("GET /v1/export", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if err := a.Export(w, r.URL.Query().Get("chat")); err != nil {
+			a.log("export: %v", err)
+		}
 	})
 	on("GET /v1/group", quick, func(_ context.Context, r *http.Request) (any, error) {
 		if g := a.store.Group(r.URL.Query().Get("jid")); g != nil {
@@ -164,6 +205,9 @@ func (a *App) Routes() http.Handler {
 		q, err := body[SendReq](r)
 		if err != nil {
 			return nil, err
+		}
+		if q.At > 0 {
+			return a.Schedule(q)
 		}
 		ctx, cancel := withTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
@@ -189,6 +233,9 @@ func (a *App) Routes() http.Handler {
 			return nil, errors.New("the upload was interrupted")
 		}
 		q.file = f.Name()
+		if q.At > 0 {
+			return a.Schedule(q)
+		}
 		ctx, cancel := withTimeout(context.WithoutCancel(ctx), 20*time.Minute)
 		defer cancel()
 		return a.Send(ctx, q)
@@ -212,12 +259,14 @@ func (a *App) Routes() http.Handler {
 		if len(t.Token) < 32 || strings.Trim(t.Token, "0123456789abcdef") != "" {
 			return nil, errors.New("bad device token")
 		}
-		return nil, a.store.AddDevice(t.Token, t.Sandbox)
+		return nil, a.store.AddDevice(Device{t.Token, t.Sandbox, t.Calls})
 	})
 	act("/v1/link", func(ctx context.Context, t *target) (any, error) {
 		code, err := a.PairCode(ctx, t.Phone)
 		return map[string]string{"code": code}, err
 	})
+	on("GET /v1/call", quick, func(context.Context, *http.Request) (any, error) { return a.phone.Current(), nil })
+	act("/v1/call", func(ctx context.Context, t *target) (any, error) { return a.phone.Act(ctx, t) })
 	act("/v1/unlink", func(ctx context.Context, _ *target) (any, error) { return nil, a.Unlink(ctx) })
 	on("POST /v1/group", 90*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
 		q, err := body[GroupReq](r)
@@ -245,6 +294,7 @@ func (a *App) Routes() http.Handler {
 		serve(w, r, path, "image/jpeg", err)
 	})
 	mux.HandleFunc("GET /v1/socket", a.hub.Serve)
+	mux.HandleFunc("GET /v1/call/media", a.phone.Serve)
 
 	want := []byte("Bearer " + a.cfg.Token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

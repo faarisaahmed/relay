@@ -54,7 +54,7 @@ func contextOf(m *waE2E.Message) *waE2E.ContextInfo {
 	for _, c := range []interface{ GetContextInfo() *waE2E.ContextInfo }{
 		m.GetExtendedTextMessage(), m.GetImageMessage(), m.GetVideoMessage(), m.GetPtvMessage(), m.GetAudioMessage(),
 		m.GetDocumentMessage(), m.GetStickerMessage(), m.GetLocationMessage(), m.GetLiveLocationMessage(),
-		m.GetContactMessage(), m.GetContactsArrayMessage(), pollOf(m), m.GetGroupInviteMessage(),
+		m.GetContactMessage(), m.GetContactsArrayMessage(), pollOf(m), m.GetGroupInviteMessage(), m.GetEventMessage(),
 	} {
 		if ci := c.GetContextInfo(); ci != nil {
 			return ci
@@ -94,7 +94,7 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 		out.Kind, out.Text = "text", m.GetConversation()
 	case m.GetExtendedTextMessage() != nil:
 		x := m.GetExtendedTextMessage()
-		out.Kind, out.Text = "text", x.GetText()
+		out.Kind, out.Text, out.Color = "text", x.GetText(), x.GetBackgroundArgb()
 		if x.GetTitle() != "" || x.GetDescription() != "" {
 			out.Link = &Link{URL: x.GetMatchedText(), Title: x.GetTitle(), Desc: clip(x.GetDescription(), 300), Thumb: smallThumb(x.GetJPEGThumbnail())}
 			if out.Link.URL == "" {
@@ -153,17 +153,19 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 		}
 	case pollOf(m) != nil:
 		x := pollOf(m)
-		out.Kind, out.Poll = "poll", &Poll{Name: x.GetName(), Multi: x.GetSelectableOptionsCount() != 1}
+		out.Kind, out.Poll = "poll", &Poll{Name: x.GetName(), Multi: x.GetSelectableOptionsCount() != 1, End: toMS(x.GetEndTime()), Hide: x.GetHideParticipantName()}
 		for _, o := range x.GetOptions() {
 			out.Poll.Options = append(out.Poll.Options, PollOption{Name: o.GetOptionName()})
 		}
 	case m.GetGroupInviteMessage() != nil:
 		x := m.GetGroupInviteMessage()
-		out.Kind, out.Text = "text", strings.TrimSpace("Group invite: "+x.GetGroupName()+"\n"+x.GetCaption())
+		out.Kind, out.Text = "invite", x.GetCaption()
+		out.Invite = &Invite{JID: x.GetGroupJID(), Name: x.GetGroupName(), Code: x.GetInviteCode(), Expires: toMS(x.GetInviteExpiration()), Community: x.GetGroupType() == waE2E.GroupInviteMessage_PARENT}
 	case m.GetEventMessage() != nil:
 		x := m.GetEventMessage()
-		out.Kind = "text"
-		out.Text = strings.TrimSpace(fmt.Sprintf("📅 *%s*\n%s\n%s", x.GetName(), time.Unix(x.GetStartTime(), 0).Format("Mon 2 Jan 2006, 15:04"), x.GetDescription()))
+		out.Kind = "event"
+		out.Event = &Event{Name: x.GetName(), Desc: x.GetDescription(), Start: toMS(x.GetStartTime()), End: toMS(x.GetEndTime()), Link: x.GetJoinLink(), Canceled: x.GetIsCanceled(),
+			Place: join(x.GetLocation().GetName(), x.GetLocation().GetAddress())}
 	case m.GetTemplateMessage() != nil:
 		t := m.GetTemplateMessage().GetHydratedTemplate()
 		out.Kind, out.Text = "text", join(t.GetHydratedTitleText(), t.GetHydratedContentText(), t.GetHydratedFooterText())
@@ -197,7 +199,7 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 		out.Kind = "unsupported"
 	}
 	if ci := contextOf(m); ci != nil {
-		out.Forwarded = ci.GetIsForwarded()
+		out.Forwarded, out.Everyone = ci.GetIsForwarded(), ci.GetNonJIDMentions()&1 != 0
 		for _, raw := range ci.GetMentionedJID() {
 			full := a.canon(raw)
 			if u, v := userPart(raw), userPart(full); u != v {
@@ -217,6 +219,9 @@ func (a *App) fill(out *Message, m *waE2E.Message) bool {
 	}
 	return true
 }
+
+// toMS turns WhatsApp's seconds into milliseconds. Some senders already use those.
+func toMS(t int64) int64 { return pick(t > 1e11, t, t*1000) }
 
 func isEmpty(m *waE2E.Message) bool {
 	return protoSize(m) == protoSize(&waE2E.Message{MessageContextInfo: m.GetMessageContextInfo()})
@@ -246,6 +251,12 @@ func preview(m *Message) string {
 		return "This message was deleted"
 	case m.Kind == "poll" && m.Poll != nil:
 		return "📊 " + m.Poll.Name
+	case m.Event != nil:
+		return "📅 " + m.Event.Name
+	case m.Invite != nil:
+		return "✉️ Invitation to " + m.Invite.Name
+	case m.Opened:
+		return "Opened"
 	case m.Kind == "document" && m.Media != nil:
 		return "📄 " + m.Media.File
 	case m.Kind == "contact" && len(m.Contacts) > 0:

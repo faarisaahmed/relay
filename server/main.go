@@ -45,7 +45,7 @@ func main() {
 	port := flag.Int("port", 0, "override the phone port")
 	admin := flag.Int("admin-port", 0, "override the setup page port")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | setup-url")
+		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | setup-url | push <key.p8> <team id> <bundle id>")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -78,6 +78,11 @@ func main() {
 		fmt.Println(a.PairLink())
 	case "setup-url":
 		fmt.Printf("http://127.0.0.1:%d/?k=%s\n", a.cfg.AdminPort, a.cfg.AdminKey)
+	case "push":
+		if err = a.setPush(flag.Arg(1), flag.Arg(2), flag.Arg(3)); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("Notifications are set up.")
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -107,6 +112,8 @@ func (a *App) run(ctx context.Context, cert tls.Certificate, demo bool) error {
 	} else if err = a.StartWA(ctx); err != nil {
 		return err
 	}
+	go a.sendLater(ctx)
+	go a.lookAfter(ctx)
 	select {
 	case err = <-fail:
 		return err
@@ -241,7 +248,7 @@ func (a *App) Unlink(ctx context.Context) error {
 	if err := a.store.Wipe(); err != nil {
 		return err
 	}
-	for _, d := range []string{"media", "avatars"} {
+	for _, d := range []string{"media", "avatars", "later", "backups"} {
 		list, _ := os.ReadDir(a.path(d))
 		for _, f := range list {
 			_ = os.Remove(a.path(d, f.Name()))

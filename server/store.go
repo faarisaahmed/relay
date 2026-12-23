@@ -56,7 +56,11 @@ CREATE INDEX IF NOT EXISTS messages_kind ON messages(chat, kind, ts);
 CREATE TABLE IF NOT EXISTS removed(chat TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(chat, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS removed_seq ON removed(seq);
 CREATE TABLE IF NOT EXISTS receipts(chat TEXT NOT NULL, id TEXT NOT NULL, user TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat, id, user)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pins(chat TEXT NOT NULL, id TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(chat, id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS messages_plans ON messages(kind, ts) WHERE kind IN ('event','poll');
+CREATE TABLE IF NOT EXISTS later(id TEXT PRIMARY KEY, at INTEGER NOT NULL, doc TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '') WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS devices(token TEXT PRIMARY KEY, sandbox INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ringers(token TEXT PRIMARY KEY, sandbox INTEGER NOT NULL) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
 `
 
@@ -265,6 +269,9 @@ func (t *Tx) Get(chat, id string) *Row {
 		return nil
 	}
 	r, err := scanRow(t.tx.QueryRow(rowQuery+` WHERE chat=? AND id=?`, chat, id))
+	if errors.Is(err, sql.ErrNoRows) && strings.HasSuffix(chat, "@g.us") {
+		r, err = scanRow(t.tx.QueryRow(rowQuery+inThreads, chat, chat, id))
+	}
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.err = err
@@ -275,6 +282,14 @@ func (t *Tx) Get(chat, id string) *Row {
 }
 
 const rowQuery = `SELECT doc, sender_raw, chat_raw, raw FROM messages`
+
+// Replies to an announcement are kept under "<group>/<announcement id>", so
+// they never mix with the group itself. This finds one by id alone.
+const inThreads = ` WHERE chat>?||'/' AND chat<?||'0' AND id=? LIMIT 1`
+
+func isThread(chat string) bool { return strings.Contains(chat, "/") }
+
+func threadOf(chat, root string) string { return chat + "/" + root }
 
 func scanRow(sc interface{ Scan(...any) error }) (*Row, error) {
 	var doc []byte
@@ -302,6 +317,13 @@ func (t *Tx) Insert(r *Row) bool {
 		}
 		if m.Poll != nil && old.Msg.Poll != nil && pollVotes(m.Poll) == 0 {
 			m.Poll = old.Msg.Poll
+		}
+		if e, o := m.Event, old.Msg.Event; e != nil && o != nil && len(e.Going)+len(e.Maybe)+len(e.No) == 0 {
+			e.Going, e.Maybe, e.No = o.Going, o.Maybe, o.No
+		}
+		m.Pinned, m.Replies = max(m.Pinned, old.Msg.Pinned), max(m.Replies, old.Msg.Replies)
+		if old.Msg.Opened {
+			return false // it was view-once, and it was viewed
 		}
 		if len(r.Raw) == 0 {
 			r.Raw = old.Raw
@@ -364,7 +386,12 @@ func (t *Tx) save(r *Row, isNew bool) {
 	if !t.history {
 		t.msgs = append(t.msgs, m)
 	}
-	if m.Chat == statusChat || m.Kind == "system" && !isNew {
+	if m.Pinned > 0 {
+		t.exec(`INSERT OR REPLACE INTO pins(chat,id,until) VALUES(?,?,?)`, m.Chat, m.ID, m.Pinned)
+	} else if !isNew {
+		t.exec(`DELETE FROM pins WHERE chat=? AND id=?`, m.Chat, m.ID)
+	}
+	if m.Chat == statusChat || isThread(m.Chat) || m.Kind == "system" && !isNew {
 		return
 	}
 	c := t.Chat(m.Chat)
@@ -375,6 +402,9 @@ func (t *Tx) save(r *Row, isNew bool) {
 		}
 		if m.Poll != nil {
 			c.Last.Text = m.Poll.Name
+		}
+		if m.Event != nil {
+			c.Last.Text = m.Event.Name
 		}
 		c.TS = max(c.TS, m.TS)
 	}
@@ -394,6 +424,9 @@ func searchText(m *Message) string {
 			parts = append(parts, o.Name)
 		}
 	}
+	if m.Event != nil {
+		parts = append(parts, m.Event.Name, m.Event.Desc, m.Event.Place)
+	}
 	if m.Location != nil {
 		parts = append(parts, m.Location.Name)
 	}
@@ -407,6 +440,7 @@ func (t *Tx) Remove(chat, id string) {
 	t.exec(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat=? AND id=?)`, chat, id)
 	t.exec(`DELETE FROM messages WHERE chat=? AND id=?`, chat, id)
 	t.exec(`DELETE FROM receipts WHERE chat=? AND id=?`, chat, id)
+	t.exec(`DELETE FROM pins WHERE chat=? AND id=?`, chat, id)
 	t.tombstone(chat, id)
 	if t.HasChat(chat) {
 		if c := t.Chat(chat); c.Last != nil && c.Last.ID == id {
@@ -442,6 +476,9 @@ func (t *Tx) Clear(chat string, keep bool) {
 	t.exec(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat=?)`, chat)
 	t.exec(`DELETE FROM messages WHERE chat=?`, chat)
 	t.exec(`DELETE FROM receipts WHERE chat=?`, chat)
+	t.exec(`DELETE FROM pins WHERE chat=?`, chat)
+	t.exec(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat>?||'/' AND chat<?||'0')`, chat, chat)
+	t.exec(`DELETE FROM messages WHERE chat>?||'/' AND chat<?||'0'`, chat, chat)
 	if keep {
 		c := t.Chat(chat)
 		c.Last, c.Unread, c.MarkedUnread, c.Mentioned = nil, 0, false, false
@@ -600,7 +637,7 @@ func (s *Store) TotalUnread() (n int) {
 	defer s.mu.RUnlock()
 	now := nowMS()
 	for _, c := range s.chats {
-		if !c.Archived && !c.muted(now) {
+		if !c.Archived && !c.Channel && !c.muted(now) {
 			n += c.Unread
 		}
 	}
@@ -739,8 +776,30 @@ func (s *Store) Search(q, chat string) ([]*Message, error) {
 	if len(terms) == 0 {
 		return []*Message{}, nil
 	}
-	return queryMessages(s.db, `SELECT doc FROM messages WHERE rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?) AND (?='' OR chat=?) AND chat<>'status@broadcast' ORDER BY ts DESC LIMIT 200`,
+	return queryMessages(s.db, `SELECT doc FROM messages WHERE rowid IN (SELECT rowid FROM fts WHERE fts MATCH ?) AND (?='' OR chat=?) AND chat<>'status@broadcast' AND instr(chat,'/')=0 ORDER BY ts DESC LIMIT 200`,
 		strings.Join(terms, " "), chat, chat)
+}
+
+// Post finds a channel post by its number.
+func (t *Tx) Post(chat string, n int) *Row {
+	if t.err != nil || n == 0 {
+		return nil
+	}
+	var id string
+	err := t.tx.QueryRow(`SELECT id FROM messages WHERE chat=? AND json_extract(doc,'$.post')=?`, chat, n).Scan(&id)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.err = err
+		}
+		return nil
+	}
+	return t.Get(chat, id)
+}
+
+// FirstPost is the number of the oldest post kept for a channel, or 0.
+func (s *Store) FirstPost(chat string) (n int) {
+	_ = s.db.QueryRow(`SELECT coalesce(min(json_extract(doc,'$.post')),0) FROM messages WHERE chat=?`, chat).Scan(&n)
+	return
 }
 
 func (s *Store) Statuses(since int64) ([]*Message, error) {
@@ -788,28 +847,33 @@ func (s *Store) UnreadRows(chat string, after int64) ([]*Row, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) AddDevice(token string, sandbox bool) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO devices(token,sandbox) VALUES(?,?)`, token, sandbox)
-	return err
-}
-
-func (s *Store) DropDevice(token string) {
-	_, _ = s.db.Exec(`DELETE FROM devices WHERE token=?`, token)
-}
-
+// Device is a phone's address for notifications. Apple gives out separate ones
+// for calls, which are kept in their own table.
 type Device struct {
 	Token   string
 	Sandbox bool
+	Calls   bool
 }
 
-func (s *Store) Devices() (out []Device) {
-	rows, err := s.db.Query(`SELECT token,sandbox FROM devices`)
+func (d Device) table() string { return pick(d.Calls, "ringers", "devices") }
+
+func (s *Store) AddDevice(d Device) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO `+d.table()+`(token,sandbox) VALUES(?,?)`, d.Token, d.Sandbox)
+	return err
+}
+
+func (s *Store) DropDevice(d Device) {
+	_, _ = s.db.Exec(`DELETE FROM `+d.table()+` WHERE token=?`, d.Token)
+}
+
+func (s *Store) Devices(calls bool) (out []Device) {
+	rows, err := s.db.Query(`SELECT token,sandbox FROM ` + Device{Calls: calls}.table())
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var d Device
+		d := Device{Calls: calls}
 		if rows.Scan(&d.Token, &d.Sandbox) == nil {
 			out = append(out, d)
 		}
@@ -826,7 +890,7 @@ func (s *Store) Wipe() error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"chats", "contacts", "groups", "messages", "removed", "receipts", "fts"} {
+	for _, table := range []string{"chats", "contacts", "groups", "messages", "removed", "receipts", "pins", "later", "fts"} {
 		if _, err = tx.Exec(`DELETE FROM ` + table); err != nil {
 			return err
 		}

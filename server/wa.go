@@ -58,6 +58,7 @@ func (a *App) newClient(ctx context.Context) error {
 	cli.AutoTrustIdentity = true
 	cli.InitialAutoReconnect = true
 	cli.AddEventHandler(func(e any) { a.onEvent(cli, e) })
+	a.phone.Listen(cli) // has to come before connecting
 	a.setClient(cli)
 	if dev.ID == nil {
 		go a.linkLoop(ctx, cli)
@@ -290,6 +291,18 @@ func (a *App) onEvent(cli *whatsmeow.Client, e any) {
 				t.Chat(jid).Avatar = fmt.Sprint(e.Timestamp.UnixMilli())
 			}
 		})
+	case *events.NewsletterLiveUpdate:
+		a.savePosts(e.JID.String(), e.Messages, false)
+	case *events.NewsletterJoin:
+		a.update(false, func(t *Tx) { a.setChannel(t, &e.NewsletterMetadata) })
+	case *events.NewsletterLeave:
+		a.update(false, func(t *Tx) { t.Clear(e.ID.String(), false) })
+	case *events.NewsletterMuteChange:
+		a.update(false, func(t *Tx) {
+			if t.HasChat(e.ID.String()) {
+				t.Chat(e.ID.String()).MutedUntil = pick[int64](e.Mute == types.NewsletterMuteOn, -1, 0)
+			}
+		})
 	case *events.CallOffer:
 		a.onCall(e.BasicCallMeta, e.Data != nil && len(e.Data.GetChildrenByTag("video")) > 0)
 	case *events.CallOfferNotice:
@@ -333,7 +346,11 @@ func (a *App) afterConnect(cli *whatsmeow.Client) {
 		a.log("list groups: %v", err)
 	}
 	a.setGroups(groups)
+	if err == nil {
+		a.dropLeft(groups)
+	}
 	a.mergeHidden()
+	a.syncChannels(cli)
 }
 
 func (a *App) loadContacts(cli *whatsmeow.Client) {
@@ -364,7 +381,11 @@ func (a *App) loadContacts(cli *whatsmeow.Client) {
 
 func (a *App) toGroup(g *types.GroupInfo) *Group {
 	out := &Group{JID: g.JID.String(), Name: g.Name, Topic: g.Topic, Owner: a.canonJID(g.OwnerJID), Created: g.GroupCreated.UnixMilli(),
-		Announce: g.IsAnnounce, Locked: g.IsLocked, Ephemeral: g.DisappearingTimer, LID: g.AddressingMode == types.AddressingModeLID}
+		Announce: g.IsAnnounce, Locked: g.IsLocked, Ephemeral: g.DisappearingTimer, LID: g.AddressingMode == types.AddressingModeLID,
+		Community: g.IsParent, News: g.IsDefaultSubGroup, Approval: g.IsJoinApprovalRequired, AddAll: g.MemberAddMode == types.GroupMemberAddModeAllMember}
+	if !g.LinkedParentJID.IsEmpty() {
+		out.Parent = g.LinkedParentJID.String()
+	}
 	for _, p := range g.Participants {
 		a.learn(p.LID, p.PhoneNumber)
 		out.Members = append(out.Members, Member{JID: a.canonJID(p.JID), Admin: p.IsAdmin || p.IsSuperAdmin, Owner: p.IsSuperAdmin})
@@ -377,12 +398,11 @@ func (a *App) setGroup(g *types.GroupInfo) { a.setGroups([]*types.GroupInfo{g}) 
 func (a *App) setGroups(list []*types.GroupInfo) {
 	var gs []*Group
 	for _, g := range list {
-		if !g.IsParent { // a community container has no messages of its own
-			gs = append(gs, a.toGroup(g))
-		}
+		gs = append(gs, a.toGroup(g))
 	}
 	a.update(false, func(t *Tx) {
 		for _, g := range gs {
+			keepTags(t.Group(g.JID), g) // WhatsApp sends those separately
 			t.SetGroup(g)
 			a.syncGroupChat(t, g)
 		}
@@ -393,11 +413,12 @@ func (a *App) setGroups(list []*types.GroupInfo) {
 // touching the chat when something differs.
 func (a *App) syncGroupChat(t *Tx, g *Group) {
 	readOnly := g.Announce && !slices.ContainsFunc(g.Members, func(m Member) bool { return m.JID == a.me() && m.Admin })
-	if old := a.store.chats[g.JID]; old != nil && old.Name == g.Name && old.Ephemeral == g.Ephemeral && old.ReadOnly == readOnly {
+	if old := a.store.chats[g.JID]; old != nil && old.Name == g.Name && old.Ephemeral == g.Ephemeral && old.ReadOnly == readOnly && old.Parent == g.Parent && old.News == g.News && old.Community == g.Community {
 		return
 	}
 	c := t.Chat(g.JID)
 	c.Name, c.Ephemeral, c.ReadOnly = g.Name, g.Ephemeral, readOnly
+	c.Parent, c.News, c.Community = g.Parent, g.News, g.Community
 	if c.TS == 0 {
 		c.TS = g.Created
 	}
@@ -456,6 +477,24 @@ func (a *App) onGroupChange(cli *whatsmeow.Client, e *events.GroupInfo) {
 	if len(e.Demote) > 0 {
 		add("%s is no longer an admin", names(e.Demote))
 	}
+	if x := e.MembershipApprovalMode; x != nil {
+		add("%s", pick(x.IsJoinApprovalRequired, "New members need an admin's approval now", "New members no longer need approval"))
+	}
+	if x := e.Link; x != nil && x.Type == types.GroupLinkChangeTypeParent {
+		add("This group is now part of the community “%s”", x.Group.Name)
+	}
+	if x := e.Unlink; x != nil && x.Type == types.GroupLinkChangeTypeParent {
+		add("This group is no longer part of a community")
+	}
+	for _, x := range e.UnknownChanges {
+		if x.Tag == "created_membership_requests" {
+			add("%s asked to join", actor)
+			a.hub.Send(map[string]any{"t": "group", "jid": jid})
+		}
+	}
+	if c := a.store.Chat(jid); c != nil && c.Community {
+		lines = nil // there is no conversation to put them in
+	}
 	a.update(false, func(t *Tx) {
 		for i, line := range lines {
 			t.Insert(&Row{Msg: &Message{ID: fmt.Sprintf("sys-%d-%d", e.Timestamp.UnixNano(), i), Chat: jid, Sender: who, TS: e.Timestamp.UnixMilli(), Kind: "system", Text: line}, ChatRaw: jid})
@@ -464,8 +503,15 @@ func (a *App) onGroupChange(cli *whatsmeow.Client, e *events.GroupInfo) {
 	go func() { // the event is a partial change, so refetch the whole group
 		if g, err := cli.GetGroupInfo(a.ctx, e.JID); err == nil {
 			a.setGroup(g)
+			a.hub.Send(map[string]any{"t": "group", "jid": jid})
 		} else if errors.Is(err, whatsmeow.ErrNotInGroup) || errors.Is(err, whatsmeow.ErrGroupNotFound) {
-			a.update(false, func(t *Tx) { t.Chat(jid).ReadOnly = true })
+			a.update(false, func(t *Tx) {
+				if c := t.Chat(jid); c.Community {
+					t.Clear(jid, false)
+				} else {
+					c.ReadOnly = true
+				}
+			})
 		}
 	}()
 }
@@ -479,11 +525,11 @@ func (a *App) onCall(c types.BasicCallMeta, video bool) {
 	if from == a.me() || time.Since(c.Timestamp) > 24*time.Hour {
 		return
 	}
-	text := pick(video, "📹 Incoming video call", "📞 Incoming voice call")
+	text := callText(video, "Incoming %s call")
 	isNew := false
 	m := &Message{ID: "call-" + c.CallID, Chat: chat, Sender: from, TS: c.Timestamp.UnixMilli(), Kind: "system", Text: text}
 	a.update(false, func(t *Tx) { isNew = t.Insert(&Row{Msg: m, SenderRaw: from, ChatRaw: chat}) })
-	if isNew && time.Since(c.Timestamp) < time.Minute {
+	if isNew && time.Since(c.Timestamp) < time.Minute && !a.phone.expect(c.CallID, m, video) {
 		a.notify(m)
 	}
 }
@@ -497,6 +543,7 @@ func (a *App) onMessage(cli *whatsmeow.Client, e *events.Message) {
 		a.learn(e.Info.Chat, e.Info.SenderAlt)
 	}
 	if e.Info.Chat.Server == types.NewsletterServer {
+		a.onPost(e)
 		return
 	}
 	var fresh *Message
@@ -548,6 +595,8 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 			a.edit(t, chat, sender, p.GetKey().GetID(), p.GetEditedMessage())
 		case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
 			t.Chat(chat).Ephemeral = p.GetEphemeralExpiration()
+		case waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE:
+			setTag(t, chat, sender, p.GetMemberLabel().GetLabel())
 		}
 		return nil
 	}
@@ -571,6 +620,31 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 			a.log("poll vote: %v", err)
 		}
 		return nil
+	}
+
+	if p := m.GetPinInChatMessage(); p != nil {
+		until := int64(0)
+		if p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
+			until = e.Info.Timestamp.UnixMilli() + int64(max(addOnSeconds(e), 24*3600))*1000
+		}
+		a.pin(t, chat, sender, p.GetKey().GetID(), until, e.Info.Timestamp.UnixMilli())
+		return nil
+	}
+	if p := m.GetEncEventResponseMessage(); p != nil {
+		a.onRSVP(t, cli, e, chat, sender, p)
+		return nil
+	}
+	if p := m.GetEncCommentMessage(); p != nil {
+		dec, err := cli.DecryptComment(a.ctx, e)
+		if err != nil {
+			a.log("reply to an announcement: %v", err)
+			return nil
+		}
+		a.addReply(t, e, chat, sender, p.GetTargetMessageKey().GetID(), dec)
+		return nil
+	}
+	if l := contextOf(m).GetMemberLabel(); l.GetLabel() != "" {
+		setTag(t, chat, sender, l.GetLabel())
 	}
 
 	out := &Message{ID: e.Info.ID, Chat: chat, Sender: sender, FromMe: e.Info.IsFromMe, TS: e.Info.Timestamp.UnixMilli(), Status: StatusSent, ViewOnce: e.IsViewOnce}
@@ -605,7 +679,7 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 		c.Unread, c.MarkedUnread, c.Mentioned, c.ReadTS = 0, false, false, max(c.ReadTS, out.TS)
 	} else if out.Kind != "system" && out.TS > c.ReadTS {
 		c.Unread++
-		if slices.Contains(out.Mentions, a.me()) || out.Quote != nil && out.Quote.Sender == a.me() {
+		if a.forMe(out) {
 			c.Mentioned = c.Group
 		}
 		if c.Archived && !a.keepArchived {
@@ -647,6 +721,9 @@ func (a *App) fillFromWeb(t *Tx, r *Row, w *waWeb.WebMessageInfo) {
 	}
 	for _, x := range w.GetPollUpdates() {
 		setVote(m.Poll, by(x.GetPollUpdateMessageKey()), x.GetVote().GetSelectedOptions())
+	}
+	if p := w.GetPinInChat(); p.GetType() == waWeb.PinInChat_PIN_FOR_ALL {
+		m.Pinned = p.GetSenderTimestampMS() + int64(max(p.GetMessageAddOnContextInfo().GetMessageAddOnDurationInSecs(), 24*3600))*1000
 	}
 	for _, x := range w.GetUserReceipt() {
 		user := a.canon(x.GetUserJID())
@@ -692,6 +769,10 @@ func (a *App) edit(t *Tx, chat, by, id string, content *waE2E.Message) {
 	}
 	// An edit only carries the new text, so keep the original attachment.
 	r.Msg.Text, r.Msg.Mentions, r.Msg.Edited = n.Text, n.Mentions, true
+	if x, old := n.Event, r.Msg.Event; x != nil && old != nil {
+		x.Going, x.Maybe, x.No = old.Going, old.Maybe, old.No
+		r.Msg.Event = x
+	}
 	if r.Msg.Kind == "text" {
 		r.Msg.Link = n.Link
 		r.Raw, _ = proto.Marshal(unwrap(content))
@@ -741,7 +822,7 @@ func (a *App) onUndecryptable(e *events.UndecryptableMessage) {
 	if e.UnavailableType == events.UnavailableTypeViewOnce {
 		text = "View-once message. Open it on your phone."
 	}
-	m := &Message{ID: e.Info.ID, Chat: a.chatOf(&e.Info), Sender: a.canonJID(e.Info.Sender), FromMe: e.Info.IsFromMe, TS: e.Info.Timestamp.UnixMilli(), Kind: "unsupported", Text: text, Status: StatusSent}
+	m := &Message{ID: e.Info.ID, Chat: a.chatOf(&e.Info), Sender: a.canonJID(e.Info.Sender), FromMe: e.Info.IsFromMe, TS: e.Info.Timestamp.UnixMilli(), Kind: "unsupported", Text: text, Status: StatusSent, ViewOnce: e.UnavailableType == events.UnavailableTypeViewOnce}
 	a.update(false, func(t *Tx) {
 		if t.Get(m.Chat, m.ID) == nil && t.Insert(&Row{Msg: m, SenderRaw: e.Info.Sender.ToNonAD().String(), ChatRaw: e.Info.Chat.String()}) && !m.FromMe {
 			t.Chat(m.Chat).Unread++
@@ -903,6 +984,11 @@ func (a *App) importChat(t *Tx, cli *whatsmeow.Client, h *waHistorySync.Conversa
 				c.MutedUntil = pick(end > 1<<53, int64(-1), int64(end))
 			}
 			c.ReadOnly = h.GetReadOnly()
+		}
+	}
+	for _, p := range h.GetParticipant() {
+		if l := p.GetMemberLabel().GetLabel(); l != "" {
+			setTag(t, key, a.canon(p.GetUserJID()), l)
 		}
 	}
 	for _, w := range slices.Backward(msgs) { // they come newest first

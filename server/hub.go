@@ -87,6 +87,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) {
 	hello, _ := json.Marshal(map[string]any{"t": "hello", "seq": seq, "epoch": ep, "urls": h.app.URLs()})
 	p.out <- st
 	p.out <- hello
+	call, _ := json.Marshal(h.app.phone.Current()) // so a phone woken by a call knows if it's over
+	p.out <- call
 	h.add(p)
 	defer h.remove(p)
 

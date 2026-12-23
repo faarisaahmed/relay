@@ -14,7 +14,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -62,6 +65,42 @@ func NewPusher(a *App) (*Pusher, error) {
 	return &Pusher{app: a, cfg: *c, key: ec, http: &http.Client{Timeout: 20 * time.Second}}, nil
 }
 
+var appleID = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+
+// setPush keeps a private copy of Apple's push key and turns notifications on.
+func (a *App) setPush(file, team, bundle string) error {
+	name := filepath.Base(file)
+	id := strings.TrimSuffix(strings.TrimPrefix(name, "AuthKey_"), ".p8")
+	if !appleID.MatchString(id) {
+		return errors.New("keep the name Apple gave the key file, like AuthKey_ABC1234567.p8")
+	}
+	if !appleID.MatchString(team) {
+		return errors.New("the team ID is 10 letters and digits; it's under Membership details at developer.apple.com/account")
+	}
+	if bundle == "" {
+		return errors.New("bundle ID missing")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	was, c := a.cfg.APNs, &APNsConfig{KeyFile: file, KeyID: id, TeamID: team, BundleID: bundle}
+	if was != nil {
+		c.Hide = was.Hide
+	}
+	a.cfg.APNs = c
+	if _, err = NewPusher(a); err == nil { // refuses anything that isn't a push key
+		c.KeyFile = a.path(name)
+		if err = writeFile(c.KeyFile, b); err == nil {
+			err = a.saveConfig()
+		}
+	}
+	if err != nil {
+		a.cfg.APNs = was
+	}
+	return err
+}
+
 func (p *Pusher) token() (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -95,10 +134,14 @@ func (p *Pusher) send(d Device, payload []byte, collapse string) (reason string,
 		return "", err
 	}
 	req.Header.Set("authorization", "bearer "+jwt)
-	req.Header.Set("apns-topic", p.cfg.BundleID)
-	req.Header.Set("apns-push-type", "alert")
+	req.Header.Set("apns-topic", p.cfg.BundleID+pick(d.Calls, ".voip", ""))
+	req.Header.Set("apns-push-type", pick(d.Calls, "voip", "alert"))
 	req.Header.Set("apns-priority", "10")
-	req.Header.Set("apns-collapse-id", clip(collapse, 64))
+	if d.Calls {
+		req.Header.Set("apns-expiration", "0") // a late ring is worse than none
+	} else {
+		req.Header.Set("apns-collapse-id", clip(collapse, 64))
+	}
 	res, err := p.http.Do(req)
 	if err != nil {
 		return "", err
@@ -122,8 +165,7 @@ func (a *App) notify(m *Message) {
 	if c == nil || c.Archived {
 		return
 	}
-	forMe := slices.Contains(m.Mentions, a.me()) || m.Quote != nil && m.Quote.Sender == a.me()
-	if c.muted(nowMS()) && !forMe {
+	if c.muted(nowMS()) && !a.forMe(m) {
 		return
 	}
 	go a.push.alert(m, c)
@@ -146,16 +188,28 @@ func (p *Pusher) alert(m *Message, c *Chat) {
 		"aps":  map[string]any{"alert": alert, "badge": a.store.TotalUnread(), "sound": "default", "thread-id": m.Chat, "category": "MESSAGE"},
 		"chat": m.Chat, "id": m.ID,
 	})
-	for _, d := range a.store.Devices() {
-		reason, err := p.send(d, payload, m.ID)
+	p.deliver(false, payload, m.ID)
+}
+
+// ring wakes the phone for a call, even if the app isn't running.
+func (p *Pusher) ring(c PhoneCall) {
+	call := map[string]any{"id": c.ID, "chat": c.Chat, "video": c.Video, "name": pick(p.cfg.Hide, "", p.app.store.NameOf(c.Chat))}
+	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{}, "call": call})
+	p.deliver(true, payload, c.ID)
+}
+
+func (p *Pusher) deliver(calls bool, payload []byte, collapse string) {
+	a := p.app
+	for _, d := range a.store.Devices(calls) {
+		reason, err := p.send(d, payload, collapse)
 		if reason == "BadDeviceToken" { // development and TestFlight builds use different servers
 			d.Sandbox = !d.Sandbox
-			if reason, err = p.send(d, payload, m.ID); err == nil {
-				_ = a.store.AddDevice(d.Token, d.Sandbox)
+			if reason, err = p.send(d, payload, collapse); err == nil {
+				_ = a.store.AddDevice(d)
 			}
 		}
 		if reason == "Unregistered" || reason == "BadDeviceToken" {
-			a.store.DropDevice(d.Token)
+			a.store.DropDevice(d)
 		}
 		if err != nil {
 			a.log("push: %v", err)

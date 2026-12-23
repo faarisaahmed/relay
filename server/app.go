@@ -39,6 +39,7 @@ type App struct {
 	store *Store
 	hub   *Hub
 	push  *Pusher
+	phone *Phone
 	demo  bool
 
 	container *sqlstore.Container
@@ -54,6 +55,7 @@ type App struct {
 	inflight     sync.Map // message ids being sent
 	avatars      *Avatars
 	previews     sync.Map // url -> *Link
+	channelPics  sync.Map // channel -> *types.ProfilePictureInfo
 	downloads    flight
 	keepArchived bool
 	fingerprint  string
@@ -68,7 +70,7 @@ func NewApp(ctx context.Context, dir string) (*App, error) {
 	if err := a.loadConfig(); err != nil {
 		return nil, err
 	}
-	for _, d := range []string{"media", "avatars", "tmp"} {
+	for _, d := range []string{"media", "avatars", "tmp", "later", "backups"} {
 		if err := os.MkdirAll(a.path(d), 0o700); err != nil {
 			return nil, err
 		}
@@ -78,7 +80,7 @@ func NewApp(ctx context.Context, dir string) (*App, error) {
 		return nil, fmt.Errorf("open messages: %w", err)
 	}
 	a.store = s
-	a.hub = NewHub(a)
+	a.hub, a.phone = NewHub(a), NewPhone(a)
 	s.onChange = func(d *Delta) { a.hub.Send(d) }
 	a.avatars = &Avatars{app: a, sem: make(chan struct{}, 4)}
 	if a.push, err = NewPusher(a); err != nil {

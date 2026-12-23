@@ -11,6 +11,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
@@ -33,10 +34,18 @@ type SendReq struct {
 	Location *Location    `json:"location"`
 	Contact  *ContactCard `json:"contact"`
 
-	Kind string `json:"kind"` // for uploads: image, video, gif, voice, audio, document, sticker
-	Name string `json:"name"`
-	Mime string `json:"mime"`
-	file string
+	Kind  string `json:"kind"` // for uploads: image, video, gif, voice, audio, document, sticker
+	Name  string `json:"name"`
+	Mime  string `json:"mime"`
+	Color uint32 `json:"color"` // background of a text status, ARGB
+
+	Everyone bool   `json:"everyone"` // mention the whole group
+	Once     bool   `json:"once"`     // can only be opened one time
+	Event    *Event `json:"event"`
+	At       int64  `json:"at"` // send later, ms
+
+	file   string
+	handle string // how WhatsApp refers to a channel upload
 }
 
 type Ref struct {
@@ -63,6 +72,7 @@ func (a *App) online(ctx context.Context) (*whatsmeow.Client, error) {
 }
 
 func parseChat(s string) (types.JID, error) {
+	s, _, _ = strings.Cut(s, "/") // a thread is sent to its group
 	jid, err := types.ParseJID(s)
 	if err != nil || jid.User == "" {
 		return jid, fmt.Errorf("bad chat id %q", s)
@@ -95,6 +105,21 @@ func (a *App) Send(ctx context.Context, q *SendReq) (*Message, error) {
 			}
 		}
 	}
+	if q.Chat == statusChat && (q.Quote != nil || q.Poll != nil || q.Location != nil || q.Contact != nil || !slices.Contains([]string{"", "image", "video", "gif", "voice"}, q.Kind)) {
+		return nil, errors.New("a status can be text, a photo, a video or a voice message")
+	}
+	if c := a.store.Chat(q.Chat); isChannel(q.Chat) && (c == nil || c.ReadOnly) {
+		return nil, errors.New("only this channel's admins can post")
+	}
+	if c := a.store.Chat(q.Chat); c != nil && c.Community {
+		return nil, errors.New("a community has no chat of its own; use one of its groups")
+	}
+	if isThread(q.Chat) && (q.Kind != "" || q.Poll != nil || q.Event != nil || q.Location != nil || q.Contact != nil || q.Forward != nil) {
+		return nil, errors.New("replies to an announcement can only be text")
+	}
+	if q.Once && !slices.Contains([]string{"image", "video", "voice"}, q.Kind) {
+		return nil, errors.New("only photos, videos and voice messages can be view-once")
+	}
 	if a.demo {
 		return a.demoSend(q)
 	}
@@ -113,25 +138,39 @@ func (a *App) Send(ctx context.Context, q *SendReq) (*Message, error) {
 	}
 	raw, _ := proto.Marshal(msg)
 	a.update(false, func(t *Tx) {
-		row := &Row{Msg: out, SenderRaw: a.me(), ChatRaw: q.Chat, Raw: raw}
+		row := &Row{Msg: out, SenderRaw: a.me(), ChatRaw: to.String(), Raw: raw}
 		if old := t.Get(q.Chat, q.ID); old != nil {
 			out.TS = old.Msg.TS
 			t.Save(row)
 			return
 		}
 		t.Insert(row)
-		if q.Chat != statusChat {
+		if isThread(q.Chat) {
+			countReplies(t, q.Chat)
+		} else if q.Chat != statusChat && !isChannel(q.Chat) {
 			c := t.Chat(q.Chat)
 			c.Unread, c.MarkedUnread, c.Mentioned, c.ReadTS = 0, false, false, max(c.ReadTS, out.TS)
 		}
 	})
-	_, err = cli.SendMessage(ctx, to, msg, whatsmeow.SendRequestExtra{ID: q.ID})
+	extra := whatsmeow.SendRequestExtra{ID: q.ID, MediaHandle: q.handle}
+	if out.ViewOnce {
+		extra.AdditionalNodes = &[]waBinary.Node{{Tag: "meta", Attrs: waBinary.Attrs{"view_once": "true"}}}
+	}
+	if isThread(q.Chat) {
+		msg, err = a.asReply(ctx, cli, q.Chat, msg)
+	}
+	if err == nil {
+		_, err = cli.SendMessage(ctx, to, msg, extra)
+	}
 	a.update(false, func(t *Tx) {
 		if r := t.Get(q.Chat, q.ID); r != nil {
 			if err != nil {
 				r.Msg.Status = StatusFailed
 			} else {
 				r.Msg.Status = max(r.Msg.Status, StatusSent) // a receipt may have beaten us here
+				if r.Msg.ViewOnce {
+					a.forgetOnce(r)
+				}
 			}
 			t.Save(r)
 			out = r.Msg
@@ -148,7 +187,11 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 		ci.Expiration = proto.Uint32(chat.Ephemeral)
 	}
 	if q.Forward != nil {
-		return a.buildForward(q, ci)
+		m, err := a.buildForward(ctx, cli, q, ci)
+		if err == nil && isChannel(q.Chat) {
+			m = openMedia(m)
+		}
+		return m, err
 	}
 	if q.Quote != nil {
 		r, err := a.store.Get(q.Quote.Chat, q.Quote.ID)
@@ -184,9 +227,19 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 			ci.MentionedJID = append(ci.MentionedJID, jid.String())
 		}
 	}
+	if q.Everyone {
+		ci.NonJIDMentions = proto.Uint32(1)
+	}
 	switch {
 	case q.file != "":
-		return a.buildMedia(ctx, cli, q, text, ci)
+		m, err := a.buildMedia(ctx, cli, q, text, ci)
+		if err == nil && q.Once {
+			m = onceOnly(m)
+		}
+		if err == nil && isChannel(q.Chat) {
+			m = openMedia(m)
+		}
+		return m, err
 	case q.Poll != nil:
 		var names []string
 		for _, o := range q.Poll.Options {
@@ -200,6 +253,8 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 			p.ContextInfo = ci
 		}
 		return m, nil
+	case q.Event != nil:
+		return buildEvent(q.Event, ci)
 	case q.Location != nil:
 		return &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: &q.Location.Lat, DegreesLongitude: &q.Location.Lng,
 			Name: opt(q.Location.Name), Address: opt(q.Location.Addr), ContextInfo: ci}}, nil
@@ -210,6 +265,14 @@ func (a *App) build(ctx context.Context, cli *whatsmeow.Client, q *SendReq) (*wa
 		return nil, errors.New("empty message")
 	}
 	x := &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: ci}
+	if q.Chat == statusChat {
+		back := q.Color
+		if back == 0 {
+			back = 0xFF1F6F5C
+		}
+		x.BackgroundArgb, x.TextArgb = proto.Uint32(back|0xFF000000), proto.Uint32(0xFFFFFFFF)
+		return &waE2E.Message{ExtendedTextMessage: x}, nil
+	}
 	if l, ok := a.previews.Load(q.Link); ok && q.Link != "" {
 		l := l.(*Link)
 		x.MatchedText, x.Title, x.Description, x.JPEGThumbnail = &l.URL, opt(l.Title), opt(l.Desc), l.Thumb
@@ -228,7 +291,7 @@ func opt(s string) *string {
 }
 
 // buildForward reuses the original attachment, so nothing is re-uploaded.
-func (a *App) buildForward(q *SendReq, ci *waE2E.ContextInfo) (*waE2E.Message, error) {
+func (a *App) buildForward(ctx context.Context, cli *whatsmeow.Client, q *SendReq, ci *waE2E.ContextInfo) (*waE2E.Message, error) {
 	r, err := a.store.Get(q.Forward.Chat, q.Forward.ID)
 	if err != nil || len(r.Raw) == 0 || r.Msg.ViewOnce {
 		return nil, errors.New("this message can't be forwarded")
@@ -245,6 +308,19 @@ func (a *App) buildForward(q *SendReq, ci *waE2E.ContextInfo) (*waE2E.Message, e
 	if !q.Plain {
 		score := contextOf(m).GetForwardingScore() + 1
 		ci.IsForwarded, ci.ForwardingScore = proto.Bool(true), &score
+	}
+	// Attachments aren't encrypted in channels but are everywhere else, so
+	// crossing over needs a fresh upload.
+	if x := r.Msg.Media; x != nil && isChannel(q.Chat) != isChannel(q.Forward.Chat) {
+		path, mime, err := a.Media(ctx, q.Forward.Chat, q.Forward.ID, false)
+		if err != nil {
+			return nil, err
+		}
+		q.file, q.Mime, q.Name, q.Kind = path, mime, x.File, r.Msg.Kind
+		if q.Kind == "ptv" || x.Gif {
+			q.Kind = pick(x.Gif, "gif", "video")
+		}
+		return a.buildMedia(ctx, cli, q, r.Msg.Text, ci)
 	}
 	setContext(m, ci)
 	return m, nil
@@ -296,7 +372,13 @@ func (a *App) buildMedia(ctx context.Context, cli *whatsmeow.Client, q *SendReq,
 	if kind == "" {
 		kind = whatsmeow.MediaDocument
 	}
-	up, err := cli.UploadReader(ctx, in, tmp, kind)
+	var up whatsmeow.UploadResponse
+	if isChannel(q.Chat) {
+		up, err = cli.UploadNewsletterReader(ctx, in, kind)
+		q.handle = up.Handle
+	} else {
+		up, err = cli.UploadReader(ctx, in, tmp, kind)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -349,12 +431,15 @@ func (a *App) React(ctx context.Context, chat, id, emoji string) error {
 	if err != nil {
 		return err
 	}
+	if isChannel(chat) {
+		return a.reactToPost(ctx, r, emoji)
+	}
 	if !a.demo {
 		cli, err := a.online(ctx)
 		if err != nil {
 			return err
 		}
-		if _, err = cli.SendMessage(ctx, jid, cli.BuildReaction(jid, r.sender(), id, emoji)); err != nil {
+		if _, err = cli.SendMessage(ctx, jid, a.buildReaction(ctx, cli, r, jid, emoji)); err != nil {
 			return err
 		}
 	}
@@ -366,6 +451,9 @@ func (a *App) Edit(ctx context.Context, chat, id, text string, mentions []string
 	r, jid, err := a.row(chat, id)
 	if err != nil {
 		return err
+	}
+	if r.Msg.Poll != nil || r.Msg.Event != nil || isThread(r.Msg.Chat) {
+		return errors.New("this kind of message can't be edited")
 	}
 	if !r.Msg.FromMe || r.Msg.Revoked {
 		return errors.New("you can only edit your own messages")
@@ -477,9 +565,7 @@ func (a *App) Vote(ctx context.Context, chat, id string, options []string) error
 		if err != nil {
 			return err
 		}
-		raw, _ := types.ParseJID(r.ChatRaw)
-		info := &types.MessageInfo{ID: id, MessageSource: types.MessageSource{Chat: raw, Sender: r.sender(), IsFromMe: r.Msg.FromMe, IsGroup: jid.Server == types.GroupServer}}
-		m, err := cli.BuildPollVote(ctx, info, options)
+		m, err := cli.BuildPollVote(ctx, r.info(), options)
 		if err != nil {
 			return err
 		}
@@ -519,7 +605,7 @@ func (a *App) lastRef(chat string) (types.JID, time.Time, *waCommon.MessageKey) 
 // only reaches your own devices.
 func (a *App) MarkRead(ctx context.Context, chat string, quiet bool) error {
 	c := a.store.Chat(chat)
-	if c == nil || (c.Unread == 0 && !c.MarkedUnread) {
+	if c == nil || c.Community || (c.Unread == 0 && !c.MarkedUnread) {
 		return nil
 	}
 	rows, err := a.store.UnreadRows(chat, c.ReadTS)
@@ -542,6 +628,12 @@ func (a *App) MarkRead(ctx context.Context, chat string, quiet bool) error {
 	cli, err := a.online(ctx)
 	if err != nil {
 		return err
+	}
+	if isChannel(chat) {
+		if !quiet {
+			a.viewPosts(cli, chat, rows)
+		}
+		return nil
 	}
 	type key struct{ chat, sender string }
 	groups := map[key][]string{}
@@ -593,6 +685,9 @@ func (a *App) SeenStatus(ctx context.Context, id string) error {
 
 // ChatAction changes a chat setting here and on your other devices.
 func (a *App) ChatAction(ctx context.Context, chat, action string, value int64) error {
+	if isChannel(chat) {
+		return a.channelAction(ctx, chat, action, value != 0)
+	}
 	jid, err := parseChat(chat)
 	if err != nil {
 		return err
@@ -660,6 +755,9 @@ func (a *App) LoadOlder(ctx context.Context, chat string) error {
 	if err != nil {
 		return err
 	}
+	if isChannel(chat) {
+		return a.olderPosts(ctx, cli, chat)
+	}
 	var oldest *Message
 	list, err := queryMessages(a.store.db, `SELECT doc FROM messages WHERE chat=? AND kind<>'system' ORDER BY ts LIMIT 1`, chat)
 	if err != nil {
@@ -702,6 +800,7 @@ func (a *App) olderDone(chat string) {
 
 type GroupReq struct {
 	JID     string   `json:"jid"`
+	Parent  string   `json:"parent"` // the community to act in
 	Action  string   `json:"action"`
 	Name    string   `json:"name"`
 	Members []string `json:"members"`
@@ -724,8 +823,17 @@ func (a *App) GroupAction(ctx context.Context, q *GroupReq) (any, error) {
 		}
 		members = append(members, j)
 	}
+	if done, v, err := a.communityAction(ctx, cli, q, members); done {
+		return v, err
+	}
 	if q.Action == "create" {
-		g, err := cli.CreateGroup(ctx, whatsmeow.ReqCreateGroup{Name: q.Name, Participants: members})
+		req := whatsmeow.ReqCreateGroup{Name: q.Name, Participants: members}
+		if q.Parent != "" {
+			if req.LinkedParentJID, err = parseChat(q.Parent); err != nil {
+				return nil, err
+			}
+		}
+		g, err := cli.CreateGroup(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -749,6 +857,19 @@ func (a *App) GroupAction(ctx context.Context, q *GroupReq) (any, error) {
 		err = cli.SetGroupAnnounce(ctx, jid, q.On)
 	case "locked":
 		err = cli.SetGroupLocked(ctx, jid, q.On)
+	case "approval":
+		err = cli.SetGroupJoinApprovalMode(ctx, jid, q.On)
+	case "addall":
+		err = cli.SetGroupMemberAddMode(ctx, jid, pick(q.On, types.GroupMemberAddModeAllMember, types.GroupMemberAddModeAdmin))
+	case "requests":
+		return a.joinRequests(ctx, cli, jid)
+	case "approve", "reject":
+		if _, err = cli.UpdateGroupRequestParticipants(ctx, jid, members, whatsmeow.ParticipantRequestChange(q.Action)); err != nil {
+			return nil, err
+		}
+		return a.joinRequests(ctx, cli, jid)
+	case "tag":
+		return a.setMyTag(ctx, cli, jid, q.Name)
 	case "add", "remove", "promote", "demote":
 		var res []types.GroupParticipant
 		res, err = cli.UpdateGroupParticipants(ctx, jid, members, whatsmeow.ParticipantChange(q.Action))

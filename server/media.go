@@ -96,6 +96,20 @@ func toJPEG(img image.Image, q int) []byte {
 }
 
 // smallThumb keeps inline previews tiny, since they travel with every message.
+// squarePhoto crops to the middle and sizes it the way WhatsApp wants.
+func squarePhoto(b []byte) ([]byte, error) {
+	src, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	r := src.Bounds()
+	side := min(r.Dx(), r.Dy())
+	at := image.Pt(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2)
+	sq := image.NewRGBA(image.Rect(0, 0, side, side))
+	draw.Draw(sq, sq.Bounds(), src, at, draw.Src)
+	return toJPEG(shrink(sq, 640), 80), nil
+}
+
 func smallThumb(b []byte) []byte {
 	if len(b) <= 4096 {
 		return b
@@ -321,6 +335,9 @@ func (a *App) Media(ctx context.Context, chat, id string, m4a bool) (path, mimeT
 	if r.Msg.Media == nil {
 		return "", "", errors.New("this message has no attachment")
 	}
+	if r.Msg.ViewOnce && (r.Msg.Opened || r.Msg.FromMe) {
+		return "", "", errors.New("view-once messages can only be opened one time")
+	}
 	base := a.mediaBase(chat, id)
 	mimeType = r.Msg.Media.Mime
 	if !fileExists(base) {
@@ -365,6 +382,13 @@ func (a *App) fetch(ctx context.Context, r *Row, dest string) error {
 		return err
 	}
 	defer func() { f.Close(); os.Remove(f.Name()) }()
+	if len(d.GetMediaKey()) == 0 { // channel posts aren't encrypted
+		b, err := cli.Download(ctx, d)
+		if err != nil {
+			return fmt.Errorf("download: %w", err)
+		}
+		return writeFile(dest, b)
+	}
 	err = cli.DownloadToFile(ctx, d, f)
 	if isGone(err) { // expired on WhatsApp's servers: ask the phone to upload it again
 		var path string
@@ -462,6 +486,23 @@ func (v *Avatars) Get(ctx context.Context, jid string, full bool) (string, error
 		j, err := parseChat(jid)
 		if err != nil {
 			return "", err
+		}
+		if isChannel(jid) {
+			p, _ := v.app.channelPics.Load(jid)
+			pic, _ := p.(*types.ProfilePictureInfo)
+			if pic == nil || pic.URL == "" && pic.DirectPath == "" {
+				return "", nil
+			}
+			var b []byte
+			if pic.URL != "" {
+				b, _, err = get(ctx, pic.URL, 8<<20)
+			} else {
+				b, err = cli.DownloadMediaWithPath(ctx, pic.DirectPath, nil, nil, nil, whatsmeow.MediaImage, "", true)
+			}
+			if err != nil {
+				return "", fmt.Errorf("channel photo: %w", err)
+			}
+			return path, writeFile(path, b)
 		}
 		info, err := cli.GetProfilePictureInfo(ctx, j, &whatsmeow.GetProfilePictureParams{Preview: !full})
 		if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) || err == nil && info == nil {

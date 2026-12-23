@@ -92,6 +92,39 @@ func (a *App) startDemo() {
 		c.Pinned, c.Unread, c.Mentioned = now.UnixMilli(), 2, true
 		c.ReadTS = now.Add(-41 * min).UnixMilli()
 
+		// A community with announcements and three groups.
+		town, news := "120363000000000010@g.us", "120363000000000011@g.us"
+		folk := []Member{{JID: demoMe, Admin: true}, {JID: p(6), Admin: true, Owner: true, Tag: "Chair"}, {JID: p(0)}, {JID: p(3), Tag: "Treasurer"}, {JID: p(7)}, {JID: p(9)}, {JID: p(10)}}
+		group := func(jid, name, topic string, g Group) {
+			g.JID, g.Name, g.Topic, g.Owner, g.Created, g.Members = jid, name, topic, p(6), now.Add(-200*day).UnixMilli(), slices.Clone(folk)
+			t.SetGroup(&g)
+			c := t.Chat(jid)
+			c.Name, c.Community, c.Parent, c.News, c.TS = name, g.Community, g.Parent, g.News, g.Created
+		}
+		group(town, "Harbour Neighbours", "Everything happening between the bridge and the lighthouse", Group{Community: true, Approval: true})
+		group(news, "Harbour Neighbours", "", Group{Parent: town, News: true, Announce: true})
+		garden, repair := "120363000000000012@g.us", "120363000000000015@g.us"
+		group(garden, "Community garden 🌱", "Watering rota and seed swaps", Group{Parent: town, Approval: true})
+		group(repair, "Repair café", "", Group{Parent: town})
+		add(t, news, p(6), 50*hr, Message{Text: "Welcome everyone! Announcements go here, chat happens in the groups below."})
+		quay := add(t, news, p(6), 5*hr, Message{Text: "The *quay path is closed* until Friday while they fix the railings. Please use Mill Lane.", Reactions: []Reaction{{Emoji: "👍", Sender: p(0)}, {Emoji: "🙏", Sender: p(7)}}})
+		add(t, threadOf(news, quay.ID), p(7), 4*hr, Message{Text: "Is Mill Lane ok with a pushchair?"})
+		add(t, threadOf(news, quay.ID), p(6), 4*hr-6*min, Message{Text: "Yes, they've put a ramp at the steps"})
+		countReplies(t, threadOf(news, quay.ID))
+		t.Chat(news).Unread, t.Chat(news).ReadTS = 1, now.Add(-6*hr).UnixMilli()
+		rota := add(t, garden, p(3), 74*hr, Message{Text: "Watering rota: Mon Grace, Wed Ines, Fri Callum, weekends whoever is around"})
+		a.pin(t, garden, p(3), rota.ID, now.Add(5*day).UnixMilli(), now.Add(-74*hr).UnixMilli()+1)
+		sat := now.Add(3 * day)
+		add(t, garden, p(9), 9*hr, Message{Kind: "event", Event: &Event{Name: "Spring planting", Desc: "Bring gloves. Tea and cake after.", Start: time.Date(sat.Year(), sat.Month(), sat.Day(), 10, 0, 0, 0, time.Local).UnixMilli(), Place: "Garden gate, Mill Lane", Going: []string{p(9), p(3), p(10)}, Maybe: []string{p(0)}}})
+		add(t, garden, p(10), 7*hr, Message{Text: "@all who has the shed key?", Everyone: true})
+		t.Chat(garden).Unread, t.Chat(garden).Mentioned, t.Chat(garden).ReadTS = 1, true, now.Add(-8*hr).UnixMilli()
+		add(t, repair, p(0), 30*hr, Message{Kind: "poll", Poll: &Poll{Name: "Which evening suits you?", Options: []PollOption{{Name: "Tuesday", Voters: []string{p(0), p(7)}}, {Name: "Thursday", Voters: []string{p(3)}}}}})
+		t.Chat(repair).ReadTS = t.Chat(repair).TS
+		once := photo(t, p(8), p(8), 95*min, 2.2, 900, 1200, "")
+		r := t.Get(p(8), once.ID)
+		r.Msg.ViewOnce, r.Msg.Media.Thumb = true, nil
+		t.Save(r)
+
 		maya := p(0)
 		for i := range 160 {
 			lines := []string{"Did you see the new place on Harbour Street?", "Not yet, is it any good?", "The dumplings are unreal", "Ok that settles it", "Friday?", "Friday works. 7?", "Booked it 🎉", "You're the best"}
@@ -123,17 +156,39 @@ func (a *App) startDemo() {
 		}
 		t.Chat(p(5)).MutedUntil = -1
 		t.Chat(p(11)).Archived = true
-		add(t, statusChat, p(3), 3*hr, Message{Text: "New job starts Monday! 🎉"})
+		for i, ch := range []struct{ name, posts string }{{"Harbour Weather", "High tide 14:20, light winds all day|Sea fog clears by ten. A good one for the ridge ⛅️|Storm watch from Thursday night"}, {"Tiny Recipes", "Five-minute flatbread: flour, yoghurt, salt. That's it.|Reader favourite: miso butter corn 🌽"}} {
+			jid := fmt.Sprintf("12036330000000%04d@newsletter", i+1)
+			c := t.Chat(jid)
+			c.Channel, c.Name, c.ReadOnly, c.Followers = true, ch.name, i == 0, 48210/(i*9+1)
+			for n, text := range strings.Split(ch.posts, "|") {
+				add(t, jid, jid, time.Duration(9-n*3+i)*hr, Message{Text: text, Post: 100 + n, Views: 9120 - n*1900, Counts: map[string]int{"👍": 210 - n*40, "❤️": 88, "😮": 7}})
+			}
+			c = t.Chat(jid)
+			c.Unread, c.ReadTS = 1, c.TS-1
+		}
+		mine := add(t, statusChat, demoMe, 5*hr, Message{Text: "Ridge walk on Saturday, who's in? 🥾", Color: 0xFF7A4B9A})
+		t.Receipt(statusChat, mine.ID, p(0), now.Add(-4*hr).UnixMilli(), true)
+		t.Receipt(statusChat, mine.ID, p(2), now.Add(-3*hr).UnixMilli(), true)
+		add(t, statusChat, p(3), 3*hr, Message{Color: 0xFF2D6CB5, Text: "New job starts Monday! 🎉"})
 		photo(t, statusChat, p(0), 2*hr, 5.1, 900, 1400, "Golden hour")
 		photo(t, statusChat, p(0), 1*hr, 0.4, 900, 1400, "")
 	})
 }
 
+func demoSubGroups(c *CommunityInfo) []SubGroup {
+	if len(c.Groups) == 0 {
+		return nil
+	}
+	return []SubGroup{{JID: "120363000000000013@g.us", Name: "Lost and found"}, {JID: "120363000000000014@g.us", Name: "Allotments"}}
+}
+
 func (a *App) demoSend(q *SendReq) (*Message, error) {
-	m := &Message{ID: q.ID, Chat: q.Chat, Sender: demoMe, FromMe: true, TS: nowMS(), Kind: "text", Text: q.Text, Status: StatusSent, Mentions: q.Mentions, Poll: q.Poll, Location: q.Location}
+	m := &Message{ID: q.ID, Chat: q.Chat, Sender: demoMe, FromMe: true, TS: nowMS(), Kind: "text", Text: q.Text, Status: StatusSent, Mentions: q.Mentions, Color: q.Color, Poll: q.Poll, Location: q.Location, Everyone: q.Everyone, ViewOnce: q.Once}
 	switch {
 	case q.Poll != nil:
 		m.Kind = "poll"
+	case q.Event != nil:
+		m.Kind, m.Event = "event", q.Event
 	case q.Location != nil:
 		m.Kind = "location"
 	case q.Contact != nil:
@@ -172,8 +227,21 @@ func (a *App) demoSend(q *SendReq) (*Message, error) {
 		}
 	}
 	raw, _ := proto.Marshal(&waE2E.Message{Conversation: &m.Text})
-	a.update(false, func(t *Tx) { t.Insert(&Row{Msg: m, SenderRaw: demoMe, ChatRaw: q.Chat, Raw: raw}) })
+	a.update(false, func(t *Tx) {
+		r := &Row{Msg: m, SenderRaw: demoMe, ChatRaw: q.Chat, Raw: raw}
+		t.Insert(r)
+		if isThread(q.Chat) {
+			countReplies(t, q.Chat)
+		}
+		if m.ViewOnce {
+			a.forgetOnce(r)
+			t.Save(r)
+		}
+	})
 	out := *m // the simulated receipts below keep changing the stored copy
+	if q.Chat == statusChat || isChannel(q.Chat) || isThread(q.Chat) {
+		return &out, nil // nobody answers these
+	}
 	go func() {
 		peer := q.Chat
 		if g := a.store.Group(q.Chat); g != nil {
@@ -206,13 +274,43 @@ func (a *App) demoSend(q *SendReq) (*Message, error) {
 }
 
 func (a *App) demoGroup(q *GroupReq) (any, error) {
+	switch q.Action {
+	case "createcommunity":
+		jid, news := fmt.Sprintf("12036388%010d@g.us", nowMS()%1e10), fmt.Sprintf("12036387%010d@g.us", nowMS()%1e10)
+		a.update(false, func(t *Tx) {
+			for _, g := range []*Group{{JID: jid, Community: true}, {JID: news, Parent: jid, News: true, Announce: true}} {
+				g.Name, g.Owner, g.Created, g.Members = q.Name, demoMe, nowMS(), []Member{{JID: demoMe, Admin: true, Owner: true}}
+				t.SetGroup(g)
+				a.syncGroupChat(t, g)
+			}
+		})
+		return a.store.Chat(jid), nil
+	case "requests":
+		return []JoinRequest{{"15550100011@s.whatsapp.net", nowMS() - 3600_000}}, nil
+	case "approve", "reject":
+		if q.Action == "approve" {
+			_, _ = a.demoGroup(&GroupReq{JID: q.JID, Action: "add", Members: q.Members})
+		}
+		return []JoinRequest{}, nil
+	case "link", "unlink", "enter":
+		a.update(false, func(t *Tx) {
+			g := t.Group(q.JID)
+			if g == nil {
+				g = &Group{JID: q.JID, Name: "Allotments", Created: nowMS(), Members: []Member{{JID: demoMe}, {JID: "15550100007@s.whatsapp.net", Admin: true}}}
+			}
+			g.Parent = pick(q.Action == "unlink", "", q.Parent)
+			t.SetGroup(g)
+			a.syncGroupChat(t, g)
+		})
+		return nil, nil
+	}
 	if q.Action == "create" {
 		jid := fmt.Sprintf("12036399%010d@g.us", nowMS()%1e10)
-		g := &Group{JID: jid, Name: q.Name, Owner: demoMe, Created: nowMS(), Members: []Member{{JID: demoMe, Admin: true, Owner: true}}}
+		g := &Group{JID: jid, Name: q.Name, Owner: demoMe, Created: nowMS(), Parent: q.Parent, Members: []Member{{JID: demoMe, Admin: true, Owner: true}}}
 		for _, m := range q.Members {
 			g.Members = append(g.Members, Member{JID: m})
 		}
-		a.update(false, func(t *Tx) { t.SetGroup(g); c := t.Chat(jid); c.Name, c.TS = q.Name, nowMS() })
+		a.update(false, func(t *Tx) { t.SetGroup(g); c := t.Chat(jid); c.Name, c.TS, c.Parent = q.Name, nowMS(), q.Parent })
 		return a.store.Chat(jid), nil
 	}
 	if q.Action == "invite" {
@@ -234,6 +332,16 @@ func (a *App) demoGroup(q *GroupReq) (any, error) {
 			g.Announce = q.On
 		case "locked":
 			g.Locked = q.On
+		case "approval":
+			g.Approval = q.On
+		case "addall":
+			g.AddAll = q.On
+		case "tag":
+			for i := range g.Members {
+				if g.Members[i].JID == demoMe {
+					g.Members[i].Tag = q.Name
+				}
+			}
 		case "remove":
 			g.Members = slices.DeleteFunc(g.Members, has)
 		case "add":
@@ -247,7 +355,11 @@ func (a *App) demoGroup(q *GroupReq) (any, error) {
 				}
 			}
 		case "leave":
-			t.Chat(q.JID).ReadOnly = true
+			if g.Community {
+				t.Clear(q.JID, false)
+			} else {
+				t.Chat(q.JID).ReadOnly = true
+			}
 		}
 		t.SetGroup(g)
 	})
