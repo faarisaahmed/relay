@@ -7,7 +7,6 @@ struct RowView: View {
     var flash = false
     let open: (Message) -> Void
     @EnvironmentObject var app: AppModel
-    @State private var who: Message?
 
     var body: some View {
         if let on = row.picked {
@@ -16,7 +15,7 @@ struct RowView: View {
                 content.fontDesign(Theme.design).allowsHitTesting(false)
             }.background(on ? Theme.accent.opacity(0.1) : .clear).contentShape(Rectangle()).onTapGesture { if let m = row.message { chat?.pick(m) } }.accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         } else {
-            content.fontDesign(Theme.design).sheet(item: $who) { m in Reactors(list: chat?.album(of: m).flatMap { $0.reactions ?? [] } ?? m.reactions ?? []).environmentObject(app) }
+            content.fontDesign(Theme.design)
         }
     }
 
@@ -40,7 +39,7 @@ struct RowView: View {
                 if faces { if row.last { Avatar(jid: m.sender, size: 28) } else { Color.clear.frame(width: 28, height: 1) } }
                 VStack(alignment: right ? .trailing : .leading, spacing: 0) {
                     Bubble(m: m, row: row, chat: chat, right: right, album: album, open: open)
-                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8).onTapGesture { who = m } }
+                    if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8).onTapGesture { chat?.reactors = m } }
                     if row.news, !m.isRevoked, m.seq > 0 {
                         Button { chat?.answer(m) } label: { (Text(Image(systemName: "bubble.left.and.bubble.right")) + Text("  " + (m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply"))).font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
                     }

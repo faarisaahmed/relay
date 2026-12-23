@@ -45,13 +45,22 @@ enum Preview {
             case "place": app.tab = 3; app.places = [.community(p[1])]
             case "placeinfo": app.tab = 3; app.places = [.info(p[1])]
             case "catchup": app.tab = 0; app.path = [.catchup]
-            case "invite": app.invitation = .init(code: "https://chat.whatsapp.com/abc")
+            case "invite": app.invitation = .init(code: "https://chat.whatsapp.com/abc"); await wait(2); if let v = window()?.rootViewController?.presentedViewController { print("sheet:", v.view.bounds.size, "in front:", v.view.window != nil) }
             case "later": app.schedule(SendRequest(chat: p[1], text: "Happy birthday! 🎂", at: Int64(Date().timeIntervalSince1970 * 1000) + 86_400_000)); await wait(0.8)
             case "say": app.send(SendRequest(chat: app.visibleChat ?? "", event: Event(name: p[1], start: Int64(Date().timeIntervalSince1970 * 1000) + 200_000_000, place: "Pier 4")))
             case "custom": await Flow(app).custom(); continue
             case "flow": await Flow(app).run(); continue
             case "offline": await Flow(app).offline(dir); continue
             case "hold": hold()
+            case "times": // how long the app itself waits for each request
+                for r in ["ping", "health", "catchup", "starred", "later", "health"] {
+                    let t = Date()
+                    var why = "ok"
+                    do { _ = try await app.api?.download(r, [:], to: FileManager.default.temporaryDirectory.appendingPathComponent("t")) } catch { why = "\(error) cancelled=\(Task.isCancelled)" }
+                    print("time", r, why, Int(Date().timeIntervalSince(t) * 1000), "ms")
+                }
+                continue
+            case "pick": (table()?.delegate as? TableController)?.previewPick()
             case "theme": if let t = Look.presets.first(where: { $0.name == p[1] }) { Style.shared.look = Style.shared.look.applying(t) }
             case "page": app.tab = 0; app.path = []; page(p[1], app)
             case "odd": Style.shared.look.groupAvatars = true; Style.shared.look.oneSide = true; Style.shared.look.textScale = 1.2; Style.shared.look.avatars = "rounded"
@@ -77,6 +86,7 @@ enum Preview {
         case "write": v = AnyView(StatusWriter())
         case "follow": v = AnyView(FollowChannel())
         case "mystatus": v = AnyView(StatusPreview())
+        case "join": v = AnyView(InviteSheet(ref: .init(code: "x")))
         case "mac": v = AnyView(MacView())
         case "profile": v = AnyView(ProfileView())
         case "event": v = AnyView(EventMaker { _ in })

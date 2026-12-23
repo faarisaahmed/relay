@@ -16,7 +16,7 @@ struct RelayApp: App {
             Root().environmentObject(app).tint(Theme.accent).fontDesign(Theme.design)
                 .preferredColorScheme(["light": .light, "dark": .dark][style.prefs.mode])
                 #if PREVIEW
-                .task { await Preview.run(app) }
+                .task { await Task { await Preview.run(app) }.value } // its own task, so covering this view doesn't cancel it
                 #endif
                 .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
                 .onOpenURL { u in if u.isFileURL { app.receive(u) } }

@@ -157,6 +157,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     }
 
     #if PREVIEW
+    func previewPick() { for r in chat.rows.prefix(4) { if let m = r.message, m.kind != "system" { chat.pick(m) } } }
     func previewHold(_ c: UITableViewCell) { if let (m, c) = message(at: c.center) { hold(m, c) } }
     #endif
 

@@ -29,6 +29,7 @@ final class ChatModel: ObservableObject {
     @Published private(set) var note: String? // why there is nothing further back
     @Published var reply: Message?
     @Published var editing: Message?
+    @Published var reactors: Message? // showing who reacted to this
     @Published private(set) var picking = false
     private(set) var picks: Set<String> = []
     @Published var jump: Jump?

@@ -62,6 +62,7 @@ struct ChatView: View {
         .fullScreenCover(item: $viewing) { m in Viewer(items: chat.messages.reversed().filter { ["image", "video", "ptv"].contains($0.kind) && !$0.isRevoked && $0.viewOnce != true }, at: m.id).environmentObject(app) }
         .sheet(item: $document) { QuickLook(url: $0.url, title: $0.title).ignoresSafeArea() }
         .translates($translating)
+        .sheet(item: $chat.reactors) { m in Reactors(list: chat.album(of: m).flatMap { $0.reactions ?? [] }).environmentObject(app) }
         .sheet(isPresented: $forwardAll, onDismiss: { chat.pick(nil) }) { Forward(list: chat.picked).environmentObject(app) }
         .confirmationDialog("Delete \(chat.picks.count) messages?", isPresented: $deleteAll, titleVisibility: .visible) {
             let l = chat.picked
@@ -120,7 +121,7 @@ struct ChatView: View {
         return HStack(spacing: 22) {
             Button("Cancel") { chat.pick(nil) }
             Spacer()
-            Text("\(l.count) selected").font(.subheadline).foregroundStyle(Theme.faint)
+            Text("\(l.count) selected").font(.subheadline).foregroundStyle(Theme.faint).fixedSize()
             Spacer()
             Button { UIPasteboard.general.string = words.map { app.readable($0.body, $0.mentions) }.joined(separator: "\n"); chat.pick(nil) } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy").disabled(words.isEmpty)
             Button { l.filter { !$0.isStarred }.forEach(chat.star); chat.pick(nil) } label: { Image(systemName: "star") }.accessibilityLabel("Star").disabled(l.isEmpty)

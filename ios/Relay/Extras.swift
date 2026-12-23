@@ -301,7 +301,7 @@ struct MacView: View {
                 }
                 Section {
                     line("Newest backup", h.backup != nil, h.backup.map { Clock.full(Date(timeIntervalSince1970: Double($0) / 1000)) } ?? "None yet")
-                } footer: { Text("The Mac keeps the last three days' copies of your messages, so they're still yours whatever happens to the account. Hold on a chat's details to export it as text.") }
+                } footer: { Text("The Mac keeps the last three days' copies of your messages, so they're still yours whatever happens to the account. To save a chat as text, open its details and tap Export.") }
             } else if let error { Text(error).foregroundStyle(Theme.faint) } else { ProgressView() }
             Section { Toggle("Tell me if my Mac stops answering", isOn: $style.prefs.watchMac) } footer: { Text("iOS decides how often Relay may check in the background, usually a few times a day. This needs Tailscale, so that being away from home doesn't look like a problem.") }
         }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Your Mac").navigationBarTitleDisplayMode(.inline)

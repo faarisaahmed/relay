@@ -10,9 +10,9 @@ Your WhatsApp chats on an iPhone, through a Mac that stays on. The Mac is a link
 2. **Link WhatsApp:** in WhatsApp on your phone, open Settings > Linked Devices > Link a Device and scan the first code.
 3. **Install the app** (below), open it and scan the second code.
 
-> **Do step 2 while WhatsApp still opens on your phone.** WhatsApp also signs out linked devices after a while without use (reportedly 14 days without opening it on the main phone), so it has to keep opening on some phone.
+> **Do step 2 while WhatsApp still opens on your phone.** WhatsApp also [signs out linked devices](https://faq.whatsapp.com/378279804439436/) when the main phone hasn't been used for a while (30 days, by its help pages), so it has to keep opening on some phone.
 
-`./relay.sh` lists the other commands. If WhatsApp ever refuses the bridge as outdated, run `./relay.sh update`.
+`./relay.sh check` tells you what could keep this Mac from being relied on. `./relay.sh` lists the other commands. If WhatsApp ever refuses the bridge as outdated, run `./relay.sh update`.
 
 ## Put the app on the iPhone
 
@@ -33,6 +33,22 @@ iPhone will ask for Developer Mode (Settings > Privacy & Security). The app work
 
 **B. On a Mac with a current Xcode.** Put your bundle ID and team in `ios/Signing.xcconfig`, open `ios/Relay.xcodeproj` and press Run.
 
+## What it does
+
+- **Chats:** text, photos, videos, voice messages, documents, stickers (also from text or a photo), locations, contacts, polls, events, replies, reactions, edits, deleting for everyone, forwarding, stars, pins, search, disappearing messages.
+- **Communities:** their own tab with announcements and groups. Join a group, reply to announcements in a thread, create a community, add or take out groups, manage members and invitations.
+- **Groups:** @all, member tags, events with replies, polls that close or hide votes, pinned messages, join requests, invitations you can look at before joining, group photo and permissions.
+- **Calls:** voice and video, through the iPhone's own call screen. Group calls are voice only.
+- **Updates tab:** post text, photo and video statuses, see who viewed them, and follow channels.
+- **View-once:** send photos, videos and voice messages that open one time.
+
+And some things of its own:
+
+- **Catch up:** mentions, announcements, events, open polls and unanswered questions from every chat on one screen.
+- **Send later:** hold the send button. The Mac sends it, even with the phone off. If the Mac was off for more than 6 hours, it tells you instead of sending late.
+- **Remind me** about any message, **voice messages as text** (on the phone itself), **quick replies** with `/`, private notes on people, locked chats.
+- **Backups:** the Mac keeps the last three days' copies in `~/Library/Application Support/Relay/backups`, and any chat can be exported as text.
+
 ## Make it yours
 
 Settings > Customize in the app:
@@ -40,8 +56,6 @@ Settings > Customize in the app:
 - **Look:** 11 themes, your own colors for light and dark, wallpapers (patterns or a photo), fonts, text size, bubble shape and spacing, 8 app icons. Save themes and share them as a code.
 - **Chat list:** photo size, previews, filters, your own lists of chats, swipe actions.
 - **Chatting and gestures:** quick reactions, double-tap, return key, buttons, tabs.
-- **Calls:** voice and video, through the iPhone's own call screen. Group calls are voice only.
-- **Updates tab:** post text, photo and video statuses, see who viewed them, and follow channels.
 - **Privacy:** Face ID, read receipts, typing and online status.
 
 For one chat, open its details to set a wallpaper or a name only you see.
@@ -68,8 +82,11 @@ If WhatsApp says your iPhone needs an iOS update, take it seriously: old version
 
 - Calls are new and rely on a reverse-engineered library. Group calls have sound only, and calls need the app to be open unless you set up notifications.
 - Channels are followed by link; there's no directory to search.
-- View-once photos open only on the main phone. WhatsApp doesn't send them to linked devices.
-- This is an unofficial client. WhatsApp's terms don't allow those, and accounts can be restricted for it.
+- View-once messages you receive usually [open only on the main phone](https://faq.whatsapp.com/578442220724722/), because WhatsApp doesn't send them to linked devices. If one does arrive, Relay shows it once and erases it.
+- The Mac has to be on, awake and online. Messages wait at WhatsApp until it's back.
+- No live location sharing, group video calls, GIF search, broadcast lists or Meta AI.
+- Communities, events, pins, tags and polls that close were built from other open-source clients' formats and tested with made-up chats, not yet on a real account.
+- This is an unofficial client. WhatsApp's terms don't allow those, and accounts can be restricted for it. Backups save your messages, not the account.
 - The pairing code gives full access to your chats. Unlinking from the app's Settings erases the Mac's copy.
 
 ## Working on it
