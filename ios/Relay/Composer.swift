@@ -51,7 +51,6 @@ struct Composer: View {
     enum Sheet: String, Identifiable { case camera, poll, place, contact, stickers, event, gifs, trip, scan; var id: String { rawValue } }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var draftKey: String { "draft|" + chat.jid }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,8 +60,8 @@ struct Composer: View {
             if rec.active { recordBar } else { inputBar }
         }
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
-        .onAppear { text = UserDefaults.standard.string(forKey: draftKey) ?? ""; if app.speakIn == chat.jid { app.speakIn = nil; record() } }
-        .onDisappear { if rec.active { _ = rec.finish() }; if chat.editing == nil { UserDefaults.standard.set(trimmed.isEmpty ? nil : text, forKey: draftKey) } }
+        .onAppear { text = Drafts.get(chat.jid) ?? ""; if app.speakIn == chat.jid { app.speakIn = nil; record() } }
+        .onDisappear { if rec.active { _ = rec.finish() }; if chat.editing == nil { Drafts.set(chat.jid, trimmed.isEmpty ? nil : text) } }
         .onChange(of: chat.editing) { m in if let m { text = app.readable(m.body, m.mentions); for j in m.mentions ?? [] { picked[bareName(j)] = j }; focus.wrappedValue = true } }
         .onChange(of: chat.reply) { if $0 != nil { focus.wrappedValue = true } }
         .onChange(of: text) { typed($0) }
@@ -261,7 +260,7 @@ struct Composer: View {
         let l = preview
         q.link = l?.url
         text = ""; picked = [:]; preview = nil; previewURL = nil; lastTyping = .distantPast
-        UserDefaults.standard.removeObject(forKey: draftKey)
+        Drafts.set(chat.jid, nil)
         if let at {
             q.at = Int64(at.timeIntervalSince1970 * 1000)
             if let r = chat.reply { q.quote = Ref(chat: r.chat, id: r.id); chat.reply = nil }

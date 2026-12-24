@@ -1,4 +1,3 @@
-import LocalAuthentication
 import SwiftUI
 import UserNotifications
 
@@ -8,29 +7,31 @@ struct RelayApp: App {
     @StateObject private var app = AppModel.shared
     @StateObject private var style = Style.shared
     @Environment(\.scenePhase) var phase
-    @AppStorage("lock") private var lock = false
-    @State private var locked = UserDefaults.standard.bool(forKey: "lock")
+    @ObservedObject private var shield = Shield.shared
 
     var body: some Scene {
         WindowGroup {
             Root().environmentObject(app).tint(Theme.accent).fontDesign(Theme.design)
-                .onAppear { if UIApplication.shared.applicationState != .background { app.start() } } // a system prompt can keep it "inactive" for as long as it's up
+                .onAppear { shield.start(); if UIApplication.shared.applicationState != .background { app.start() } } // a system prompt can keep it "inactive" for as long as it's up
                 .preferredColorScheme(["light": .light, "dark": .dark][style.prefs.mode])
                 #if PREVIEW
                 .task { await Task { await Preview.run(app) }.value } // its own task, so covering this view doesn't cancel it
                 #endif
-                .overlay { if lock && (locked || phase != .active) { LockScreen(locked: $locked) } }
                 .onOpenURL { u in if u.isFileURL { app.receive(u) } }
                 .sheet(item: $app.shared) { SharedFile(url: $0.url).environmentObject(app) }
                 .sheet(item: $app.invitation) { InviteSheet(ref: $0).environmentObject(app) }
+                .alert("Join this call?", isPresented: Binding(get: { app.joining != nil }, set: { if !$0 { app.joining = nil } }), presenting: app.joining) { l in
+                    Button("Join") { Calls.shared.join(l) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text("Whoever made the link can be on it. Your microphone will be on and your camera off.") }
                 .overlay { CallCover().environmentObject(app) }
                 .overlay(alignment: .top) { Toast(text: $app.toast) }
+                .overlay { if shield.locked { Theme.canvas.ignoresSafeArea() } } // until the shield is up
         }
         .onChange(of: phase) { p in
             switch p {
             case .active, .inactive: app.start()
             case .background:
-                if lock { locked = true }
                 if Calls.shared.call == nil { app.stop() } // so the Mac knows to send notifications
                 app.cache.flush()
                 MacWatch.plan()
@@ -104,21 +105,6 @@ struct Toast: View {
     }
 }
 
-struct LockScreen: View {
-    @Binding var locked: Bool
-    @Environment(\.scenePhase) var phase
-    var body: some View {
-        ZStack {
-            Theme.canvas.ignoresSafeArea()
-            VStack(spacing: 18) { Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Theme.accent); if locked { Button("Unlock", action: unlock).buttonStyle(.borderedProminent) } }
-        }.onAppear(perform: unlock).onChange(of: phase) { if $0 == .active { unlock() } }
-    }
-    private func unlock() {
-        guard locked, phase == .active else { return }
-        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your chats") { ok, _ in if ok { DispatchQueue.main.async { locked = false } } }
-    }
-}
-
 @MainActor
 final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -127,8 +113,8 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         Calls.shared.listen()
         MacWatch.register()
         Arrivals.shared.resume()
-        let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
-        let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [])
+        let reply = UNTextInputNotificationAction(identifier: "REPLY", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        let read = UNNotificationAction(identifier: "READ", title: "Mark as read", options: [.authenticationRequired])
         c.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read], intentIdentifiers: [])])
         return true
     }

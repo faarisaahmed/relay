@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published var tab = 0
     @Published var toast: String?
     @Published var invitation: InviteRef?
+    @Published var joining: String? // a call link someone sent
     var speakIn: String? // start recording when this chat opens
     @Published var recents: [Route] = [] // the Calls tab
     @Published var shared: ChatView.Doc? // a file opened from another app
@@ -57,9 +58,11 @@ final class AppModel: ObservableObject {
     var isLinked: Bool { state?.wa != "unlinked" }
 
     init() {
-        let root = ProcessInfo.processInfo.environment["RELAY_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Relay")
+        let root = Self.root
         cache = Cache(folder: root)
+        var keep = root, v = URLResourceValues()
+        v.isExcludedFromBackup = true // the Mac has everything; backups may not be encrypted
+        try? keep.setResourceValues(v)
         files = Files(folder: root)
         if let d = UserDefaults.standard.data(forKey: "state") { state = try? JSONDecoder().decode(ServerState.self, from: d) }
         let s = cache.load()
@@ -72,6 +75,9 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: Files.once) // view-once media never outlives the app
         if let p = Pairing.load() { api = API(p); paired = true }
     }
+
+    static let root = ProcessInfo.processInfo.environment["RELAY_HOME"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Relay")
 
     // MARK: pairing
 
@@ -99,6 +105,7 @@ final class AppModel: ObservableObject {
         cache.wipe()
         files.clear()
         Style.shared.forgetChats()
+        Drafts.clear()
         chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; updates = []; places = []; uploads = [:]
         UserDefaults.standard.removeObject(forKey: "state")
         rebuild()
@@ -540,7 +547,7 @@ final class AppModel: ObservableObject {
     private var announced: Set<String> = []
 
     func summary(_ m: Message) -> String {
-        describe(kind: m.kind, text: m.kind == "system" ? systemText(m.body) : m.poll?.name ?? m.event?.name ?? m.invite?.name ?? (m.once ? "View-once " + (m.kind == "image" ? "photo" : m.kind == "voice" ? "voice message" : m.kind == "video" ? "video" : "message") : readable(m.body, m.mentions)), file: m.media?.file, revoked: m.isRevoked)
+        m.hides && !m.isRevoked ? "🔒 Hidden, looks private" : describe(kind: m.kind, text: m.kind == "system" ? systemText(m.body) : m.poll?.name ?? m.event?.name ?? m.invite?.name ?? (m.once ? "View-once " + (m.kind == "image" ? "photo" : m.kind == "voice" ? "voice message" : m.kind == "video" ? "video" : "message") : readable(m.body, m.mentions)), file: m.media?.file, revoked: m.isRevoked)
     }
 
     /// Asked once there's something to be told about, not on the first screen.

@@ -308,6 +308,11 @@ struct MacView: View {
                     if !h.push { Text("On the Mac, run ./relay.sh push with a key from your Apple developer account.").font(.footnote).foregroundStyle(Theme.faint) }
                 }
                 Section {
+                    line("Chats on the Mac", h.vault ?? false, h.vault ?? false ? "Encrypted" : "Not encrypted")
+                    line("Rest of its disk", h.fileVault ?? false, h.fileVault ?? false ? "Encrypted" : "Not encrypted")
+                    if h.fileVault != true { Text("On the Mac, turn on FileVault in System Settings > Privacy & Security.").font(.footnote).foregroundStyle(Theme.faint) }
+                }
+                Section {
                     line("Newest backup", h.backup != nil, h.backup.map { Clock.full(Date(timeIntervalSince1970: Double($0) / 1000)) } ?? "None yet")
                 } footer: { Text("The Mac keeps the last three days' copies of your messages, so they're still yours whatever happens to the account. To save a chat as text, open its details and tap Export.") }
             } else if let error { Text(error).foregroundStyle(Theme.faint) } else { ProgressView() }

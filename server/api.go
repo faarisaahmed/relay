@@ -154,7 +154,9 @@ func (a *App) Routes() http.Handler {
 		return a.store.Pins(r.URL.Query().Get("chat"), nowMS())
 	})
 	act("/v1/pin", func(ctx context.Context, t *target) (any, error) { return nil, a.Pin(ctx, t.Chat, t.ID, t.Value) })
-	act("/v1/rsvp", func(ctx context.Context, t *target) (any, error) { return nil, a.RSVP(ctx, t.Chat, t.ID, t.Action, int(t.Value)) })
+	act("/v1/rsvp", func(ctx context.Context, t *target) (any, error) {
+		return nil, a.RSVP(ctx, t.Chat, t.ID, t.Action, int(t.Value))
+	})
 	act("/v1/event/cancel", func(ctx context.Context, t *target) (any, error) { return nil, a.CancelEvent(ctx, t.Chat, t.ID) })
 	act("/v1/opened", func(ctx context.Context, t *target) (any, error) { return nil, a.OpenedOnce(ctx, t.Chat, t.ID) })
 	on("GET /v1/community", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
@@ -170,16 +172,23 @@ func (a *App) Routes() http.Handler {
 	act("/v1/later", func(ctx context.Context, t *target) (any, error) {
 		return nil, a.ChangeLater(ctx, t.ID, t.Action, t.Value)
 	})
+	on("GET /v1/secrets", 30*time.Second, func(context.Context, *http.Request) (any, error) { return a.Secrets() })
+	act("/v1/secret", func(_ context.Context, t *target) (any, error) { return nil, a.NotSecret(t.Chat, t.ID, !t.On) })
+	act("/v1/alerts", func(ctx context.Context, t *target) (any, error) { return nil, a.ShowInAlerts(ctx, t.On) })
 	on("GET /v1/health", quick, func(ctx context.Context, _ *http.Request) (any, error) { return a.Health(ctx), nil })
 	on("GET /v1/privacy", 30*time.Second, func(ctx context.Context, _ *http.Request) (any, error) { return a.Privacy(ctx) })
-	act("/v1/privacy", func(ctx context.Context, t *target) (any, error) { return nil, a.SetPrivacy(ctx, t.Action, t.Text, t.Value) })
+	act("/v1/privacy", func(ctx context.Context, t *target) (any, error) {
+		return nil, a.SetPrivacy(ctx, t.Action, t.Text, t.Value)
+	})
 	on("GET /v1/contactlink", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
 		return a.ContactLink(ctx, r.URL.Query().Get("new") != "")
 	})
 	on("GET /v1/contactlink/open", 30*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
 		return a.OpenContactLink(ctx, r.URL.Query().Get("link"))
 	})
-	act("/v1/poll/add", func(ctx context.Context, t *target) (any, error) { return nil, a.AddPollOption(ctx, t.Chat, t.ID, t.Text) })
+	act("/v1/poll/add", func(ctx context.Context, t *target) (any, error) {
+		return nil, a.AddPollOption(ctx, t.Chat, t.ID, t.Text)
+	})
 	act("/v1/profile", func(ctx context.Context, t *target) (any, error) { return nil, a.SetProfile(ctx, t.Action, t.Text) })
 	on("POST /v1/photo", 60*time.Second, func(ctx context.Context, r *http.Request) (any, error) {
 		b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))

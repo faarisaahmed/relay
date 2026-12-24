@@ -23,7 +23,6 @@ struct PairView: View {
         }
         .background(Theme.canvas.ignoresSafeArea()).tint(Theme.accent)
         .sheet(isPresented: $scanning) { NavigationStack { Scanner { s in scanning = false; pair(s) }.ignoresSafeArea().navigationTitle("Scan the code on your Mac").navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { scanning = false } } } }
-        .onOpenURL { pair($0.absoluteString) }
     }
     private func pair(_ s: String) {
         guard let p = Pairing(link: s) else { error = "That isn't a Relay pairing code. Scan the second code on the setup page."; return }

@@ -131,7 +131,7 @@ struct ChatLink: View {
     @Binding var deleting: Chat?
     @EnvironmentObject var app: AppModel
     var body: some View {
-        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: c.isNews ? app.name(c.jid) : app.title(c.jid), parent: c.isNews ? "Announcements" : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: UserDefaults.standard.string(forKey: "draft|" + c.jid) != nil, look: Style.shared.version).equatable() }
+        Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: c.isNews ? app.name(c.jid) : app.title(c.jid), parent: c.isNews ? "Announcements" : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: Drafts.get(c.jid) != nil, look: Style.shared.version).equatable() }
             .buttonStyle(.plain).listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .listRowBackground(c.isPinned ? Theme.chip.opacity(0.35) : Color.clear)
             .listRowSeparator(Style.shared.look.dividers ? .automatic : .hidden)
@@ -177,7 +177,7 @@ struct ChatLink: View {
 
     private var line: String {
         if let t = app.typing[c.jid] { return (c.isGroup ? app.name(t.sender) + " is " : "") + (t.audio ? "recording…" : "typing…") }
-        if let d = UserDefaults.standard.string(forKey: "draft|" + c.jid) { return d }
+        if let d = Drafts.get(c.jid) { return d }
         guard let l = c.last else { return "" }
         let text = l.kind == "system" ? app.systemText(l.text ?? "") : describe(kind: l.kind, text: app.systemText(l.text ?? "", at: true), file: l.file, revoked: l.revoked ?? false)
         if c.isChannel { return text }

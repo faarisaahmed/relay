@@ -95,10 +95,25 @@ func toJPEG(img image.Image, q int) []byte {
 	return b.Bytes()
 }
 
-// smallThumb keeps inline previews tiny, since they travel with every message.
+// picture decodes an image only after checking that its size is sane. A few
+// bytes can claim billions of pixels, which would end the whole program.
+func picture(r io.ReadSeeker, megapixels int64) (image.Image, string, error) {
+	c, _, err := image.DecodeConfig(r)
+	if err != nil {
+		return nil, "", err
+	}
+	if c.Width <= 0 || c.Height <= 0 || int64(c.Width) > megapixels*1e6/int64(c.Height) {
+		return nil, "", errors.New("that picture is too large")
+	}
+	if _, err = r.Seek(0, io.SeekStart); err != nil {
+		return nil, "", err
+	}
+	return image.Decode(r)
+}
+
 // squarePhoto crops to the middle and sizes it the way WhatsApp wants.
 func squarePhoto(b []byte) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(b))
+	src, _, err := picture(bytes.NewReader(b), 100)
 	if err != nil {
 		return nil, err
 	}
@@ -110,13 +125,17 @@ func squarePhoto(b []byte) ([]byte, error) {
 	return toJPEG(shrink(sq, 640), 80), nil
 }
 
+// smallThumb keeps inline previews tiny, since they travel with every message.
 func smallThumb(b []byte) []byte {
-	if len(b) <= 4096 {
-		return b
+	if len(b) == 0 {
+		return nil
 	}
-	img, _, err := image.Decode(bytes.NewReader(b))
+	img, _, err := picture(bytes.NewReader(b), 4)
 	if err != nil {
 		return nil
+	}
+	if len(b) <= 4096 {
+		return b
 	}
 	return toJPEG(shrink(img, 96), 60)
 }
@@ -184,7 +203,7 @@ func prepare(ctx context.Context, q *SendReq) (*prepared, error) {
 		if err != nil {
 			return nil, err
 		}
-		img, format, err := image.Decode(f)
+		img, format, err := picture(f, 100)
 		f.Close()
 		if err != nil {
 			return nil, errors.New("couldn't read that photo")
@@ -353,7 +372,7 @@ func (a *App) Media(ctx context.Context, chat, id string, m4a bool) (path, mimeT
 		if !fileExists(out) {
 			_, err = a.downloads.Do(out, func() (string, error) {
 				tmp := base + ".part.m4a"
-				if _, err := ffmpeg(ctx, "-i", base, "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", tmp); err != nil {
+				if _, err := ffmpeg(ctx, "-protocol_whitelist", "file", "-f", "ogg", "-i", base, "-vn", "-t", "14400", "-fs", "200M", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", tmp); err != nil {
 					return "", err
 				}
 				return out, os.Rename(tmp, out)
@@ -585,7 +604,7 @@ func (a *App) Preview(ctx context.Context, raw string) (*Link, error) {
 	if img := first(meta["og:image"], meta["twitter:image"]); img != "" {
 		if iu, err := u.Parse(img); err == nil {
 			if b, _, err := get(ctx, iu.String(), 6<<20); err == nil {
-				if pic, _, err := image.Decode(bytes.NewReader(b)); err == nil {
+				if pic, _, err := picture(bytes.NewReader(b), 16); err == nil {
 					l.Thumb = toJPEG(shrink(pic, 200), 60)
 				}
 			}

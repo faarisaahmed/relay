@@ -38,6 +38,8 @@ struct Message: Codable, Equatable, Identifiable {
     var everyone: Bool?
     var opened: Bool?
     var replies: Int?
+    var secret: String?
+    var expires: Int64?
     var seq: Int64
 
     var once: Bool { viewOnce ?? false }
@@ -110,7 +112,7 @@ struct CommunityInfo: Codable, Equatable { var jid: String; var name: String; va
 struct JoinRequest: Codable, Equatable, Identifiable { var jid: String; var at: Int64?; var id: String { jid } }
 struct Later: Codable, Equatable, Identifiable { var id: String; var chat: String; var at: Int64; var kind: String; var text: String?; var error: String?; var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) } }
 struct CatchUp: Codable { var forYou: [Message]; var news: [Message]; var events: [Message]; var polls: [Message]; var waiting: [Message] }
-struct Health: Codable { var backup: Int64?; var free: Int64; var tailscale: Bool; var battery: Int; var push: Bool; var since: Int64; var later: Int; var wa: String }
+struct Health: Codable { var backup: Int64?; var free: Int64; var tailscale: Bool; var battery: Int; var push: Bool; var vault: Bool?; var fileVault: Bool?; var since: Int64; var later: Int; var wa: String }
 
 /// Replies to an announcement live under "<group>/<announcement id>".
 extension String {
@@ -241,6 +243,7 @@ struct ServerState: Codable, Equatable {
     var detail: String?
     var syncing: Int?
     var push: Bool?
+    var previews: Bool?
     var version: String?
     var demo: Bool?
 }

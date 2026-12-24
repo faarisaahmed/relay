@@ -192,7 +192,9 @@ enum Links {
     /// Group invitations open here instead of in WhatsApp.
     static func action(_ app: AppModel) -> OpenURLAction {
         OpenURLAction { u in
-            if u.absoluteString.isCallLink { Calls.shared.join(u.absoluteString); return .handled }
+            if u.absoluteString.isCallLink { app.joining = u.absoluteString; return .handled }
+            // Messages come from others, so they may not reach into other apps.
+            guard ["http", "https", "tel", "mailto"].contains(u.scheme?.lowercased() ?? "") else { return .discarded }
             guard u.host == "chat.whatsapp.com" else { return .systemAction }
             app.invitation = .init(code: u.absoluteString)
             return .handled

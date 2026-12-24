@@ -39,8 +39,12 @@ final class API: NSObject, URLSessionDelegate {
         guard let trust = ch.protectionSpace.serverTrust,
               let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else { return (.performDefaultHandling, nil) }
         let print = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
-        // Anything else must be a properly trusted certificate, e.g. a tunnel.
-        return print == pairing.f ? (.useCredential, URLCredential(trust: trust)) : (.performDefaultHandling, nil)
+        if print == pairing.f { return (.useCredential, URLCredential(trust: trust)) }
+        // Only an address you set up yourself, like a tunnel, may have a
+        // certificate of its own. At home or on Tailscale it must be the Mac's.
+        let host = ch.protectionSpace.host
+        let direct = host.hasSuffix(".local") || host.contains(":") || host.allSatisfy { $0.isNumber || $0 == "." }
+        return direct ? (.cancelAuthenticationChallenge, nil) : (.performDefaultHandling, nil)
     }
 
     // MARK: finding the Mac

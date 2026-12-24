@@ -47,6 +47,9 @@ type Message struct {
 	Everyone  bool           `json:"everyone,omitempty"` // mentions the whole group
 	Opened    bool           `json:"opened,omitempty"`   // a view-once message that was looked at
 	Replies   int            `json:"replies,omitempty"`  // in the thread under an announcement
+	Secret    string         `json:"secret,omitempty"`   // seems to hold a password, code, card, bank, id, key or file of them
+	Expires   int64          `json:"expires,omitempty"`  // disappears then, ms
+	Safe      bool           `json:"safe,omitempty"`     // you said it doesn't
 	Seq       int64          `json:"seq"`
 }
 
@@ -227,14 +230,15 @@ type Delta struct {
 }
 
 type State struct {
-	T       string `json:"t"`
-	WA      string `json:"wa"` // connecting, connected, unlinked, banned, outdated
-	Me      string `json:"me,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Detail  string `json:"detail,omitempty"`
-	QR      string `json:"qr,omitempty"`
-	Syncing int    `json:"syncing,omitempty"` // history import progress, percent
-	Push    bool   `json:"push"`
-	Version string `json:"version"`
-	Demo    bool   `json:"demo,omitempty"`
+	T        string `json:"t"`
+	WA       string `json:"wa"` // connecting, connected, unlinked, banned, outdated
+	Me       string `json:"me,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	QR       string `json:"qr,omitempty"`
+	Syncing  int    `json:"syncing,omitempty"` // history import progress, percent
+	Push     bool   `json:"push"`
+	Previews bool   `json:"previews,omitempty"` // notifications carry names and text
+	Version  string `json:"version"`
+	Demo     bool   `json:"demo,omitempty"`
 }

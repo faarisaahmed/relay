@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -287,12 +288,15 @@ func asks(text string) bool { return strings.ContainsAny(text, "?？؟") }
 // ---- backups and exports ----
 
 // backup keeps the last three days' copies of the message database.
-func (a *App) backup() error {
+func (a *App) backup() error { return a.freshBackup(false) }
+
+// freshBackup replaces today's backup, and drops older ones, if asked to.
+func (a *App) freshBackup(replace bool) error {
 	name := a.path("backups", "relay-"+time.Now().Format("2006-01-02")+".db")
-	if fileExists(name) {
+	if fileExists(name) && !replace {
 		return nil
 	}
-	if st, err := os.Stat(a.path("relay.db")); err == nil && freeSpace(a.dir) < st.Size()*2+1<<30 {
+	if st, err := os.Stat(a.path("relay.db")); err == nil && a.free() < st.Size()*2+1<<30 {
 		return errors.New("not enough free space for a backup")
 	}
 	tmp := name + ".part"
@@ -304,7 +308,7 @@ func (a *App) backup() error {
 	if err := os.Rename(tmp, name); err != nil {
 		return err
 	}
-	for _, old := range a.backups()[min(3, len(a.backups())):] {
+	for _, old := range a.backups()[min(pick(replace, 1, 3), len(a.backups())):] {
 		_ = os.Remove(old)
 	}
 	return nil
@@ -316,6 +320,14 @@ func (a *App) backups() []string {
 	slices.Sort(list)
 	slices.Reverse(list)
 	return list
+}
+
+// free counts the disk the vault is on too; the vault itself always looks roomy.
+func (a *App) free() int64 {
+	if a.vault == nil {
+		return freeSpace(a.dir)
+	}
+	return min(freeSpace(a.dir), freeSpace(filepath.Dir(a.vault.image)))
 }
 
 func freeSpace(dir string) int64 {
@@ -347,7 +359,7 @@ func (a *App) Export(w io.Writer, chat string) error {
 		if err = json.Unmarshal(doc, m); err != nil {
 			return err
 		}
-		text := preview(m)
+		text := pick(m.hides(), hiddenText, preview(m))
 		for _, x := range m.Mentions {
 			text = replaceMention(text, x, a.store.NameOf(x))
 		}
@@ -378,7 +390,7 @@ func (a *App) Recent(w io.Writer, chat string) error {
 	b := bufio.NewWriter(w)
 	fmt.Fprintf(b, "%s\nRecent messages\n\n", a.store.NameOf(chat))
 	for _, m := range slices.Backward(l) {
-		if m.TS < from || m.Kind == "system" || m.ViewOnce || m.Revoked {
+		if m.TS < from || m.Kind == "system" || m.ViewOnce || m.Revoked || m.Secret != "" {
 			continue
 		}
 		text := preview(m)
@@ -415,7 +427,9 @@ type Health struct {
 	Tailscale bool   `json:"tailscale"`
 	Battery   int    `json:"battery"` // percent if running on it, otherwise -1
 	Push      bool   `json:"push"`
-	Since     int64  `json:"since"` // when the bridge started
+	Vault     bool   `json:"vault"`     // everything is stored encrypted
+	FileVault bool   `json:"fileVault"` // so is the rest of the disk
+	Since     int64  `json:"since"`     // when the bridge started
 	Later     int    `json:"later"`
 	WA        string `json:"wa"`
 }
@@ -423,7 +437,7 @@ type Health struct {
 var started = nowMS()
 
 func (a *App) Health(ctx context.Context) *Health {
-	h := &Health{Free: freeSpace(a.dir), Tailscale: tailscale(), Battery: battery(ctx), Push: a.push != nil, Since: started, WA: a.State().WA}
+	h := &Health{Free: a.free(), Tailscale: tailscale(), Battery: battery(ctx), Push: a.push != nil, Vault: a.vault != nil, FileVault: fileVault(ctx), Since: started, WA: a.State().WA}
 	if l := a.backups(); len(l) > 0 {
 		if st, err := os.Stat(l[0]); err == nil {
 			h.Backup = st.ModTime().UnixMilli()
@@ -437,6 +451,10 @@ func tailscale() bool {
 	addrs, _ := net.InterfaceAddrs()
 	_, cg, _ := net.ParseCIDR("100.64.0.0/10")
 	return slices.ContainsFunc(addrs, func(x net.Addr) bool { n, ok := x.(*net.IPNet); return ok && cg.Contains(n.IP) })
+}
+
+func fileVault(ctx context.Context) bool {
+	return runtime.GOOS == "darwin" && exec.CommandContext(ctx, "/usr/bin/fdesetup", "isactive").Run() == nil
 }
 
 var percent = regexp.MustCompile(`(\d+)%`)
@@ -462,6 +480,7 @@ func (a *App) lookAfter(ctx context.Context) {
 	warned := false
 	sleep(ctx, time.Minute) // let it settle first
 	for ctx.Err() == nil {
+		a.expire()
 		if err := a.backup(); err != nil {
 			a.log("backup: %v", err)
 		}
@@ -475,7 +494,7 @@ func (a *App) lookAfter(ctx context.Context) {
 				a.push.tell("Your Mac is on battery", fmt.Sprintf("%d%% left. Plug it in, or WhatsApp stops reaching you when it runs out.", b))
 			}
 		}
-		sleep(ctx, 10*time.Minute)
+		sleep(ctx, 5*time.Minute)
 	}
 }
 

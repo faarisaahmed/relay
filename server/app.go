@@ -30,7 +30,8 @@ type Config struct {
 	AdminPort int         `json:"adminPort"` // setup page, this Mac only
 	PublicURL string      `json:"publicURL,omitempty"`
 	APNs      *APNsConfig `json:"apns,omitempty"`
-	Giphy     string      `json:"giphy,omitempty"` // key for the GIF search
+	Giphy     string      `json:"giphy,omitempty"`    // key for the GIF search
+	ShowText  bool        `json:"showText,omitempty"` // names and text in notifications, which pass through Apple
 }
 
 type App struct {
@@ -43,9 +44,16 @@ type App struct {
 	phone *Phone
 	demo  bool
 
-	demoName string // the made-up account's username
-	demoPriv map[string]string
-	gifMu    sync.Mutex // guards cfg.Giphy
+	demoName  string // the made-up account's username
+	demoPriv  map[string]string
+	gifMu     sync.Mutex // guards settings changed while running
+	vault     *vault
+	showText  atomic.Bool
+	scrubbing atomic.Bool
+	dirty     atomic.Bool // something was deleted since the last cleanup
+	setupMu   sync.Mutex
+	setups    map[string]time.Time // open setup pages
+	usedKeys  map[string]bool
 
 	container *sqlstore.Container
 	cliMu     sync.RWMutex
@@ -71,7 +79,7 @@ func NewApp(ctx context.Context, dir string) (*App, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	a := &App{ctx: ctx, dir: dir, keepArchived: true, state: State{T: "state", WA: "connecting", Version: version}}
+	a := &App{ctx: ctx, dir: dir, keepArchived: true, setups: map[string]time.Time{}, usedKeys: map[string]bool{}, state: State{T: "state", WA: "connecting", Version: version}}
 	if err := a.loadConfig(); err != nil {
 		return nil, err
 	}
@@ -87,11 +95,14 @@ func NewApp(ctx context.Context, dir string) (*App, error) {
 	a.store = s
 	a.hub, a.phone = NewHub(a), NewPhone(a)
 	s.onChange = func(d *Delta) { a.hub.Send(d) }
+	s.onLeaked, s.onGone = a.scrubSoon, a.forgetMedia
 	a.avatars = &Avatars{app: a, sem: make(chan struct{}, 4)}
 	if a.push, err = NewPusher(a); err != nil {
 		a.log("push notifications off: %v", err)
 	}
 	a.state.Push = a.push != nil
+	a.showText.Store(a.cfg.ShowText)
+	a.state.Previews = a.cfg.ShowText
 	return a, nil
 }
 

@@ -21,7 +21,7 @@ final class Cache {
         let path = folder.appendingPathComponent("cache.db").path
         sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION, nil)
         sqlite3_exec(db, """
-        PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS chats(jid TEXT PRIMARY KEY, doc BLOB) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS contacts(jid TEXT PRIMARY KEY, doc BLOB) WITHOUT ROWID;

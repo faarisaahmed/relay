@@ -29,7 +29,7 @@ func protoSize(m proto.Message) int { return proto.Size(m) }
 
 // StartWA opens the linked-device session and keeps it connected.
 func (a *App) StartWA(ctx context.Context) error {
-	container, err := sqlstore.New(ctx, "sqlite3", "file:"+a.path("whatsapp.db")+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=10000", waLog.Stdout("db", "WARN", false))
+	container, err := sqlstore.New(ctx, "sqlite3", "file:"+a.path("whatsapp.db")+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=10000&_secure_delete=on", waLog.Stdout("db", "WARN", false))
 	if err != nil {
 		return fmt.Errorf("open session: %w", err)
 	}
@@ -611,6 +611,13 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 		}
 		return nil
 	}
+	if k := m.GetKeepInChatMessage(); k != nil {
+		if r := t.Get(chat, k.GetKey().GetID()); r != nil && k.GetKeepType() == waE2E.KeepType_KEEP_FOR_ALL && r.Msg.Expires > 0 {
+			r.Msg.Expires = 0
+			t.Save(r)
+		}
+		return nil
+	}
 	if p := m.GetProtocolMessage(); p != nil {
 		switch p.GetType() {
 		case waE2E.ProtocolMessage_REVOKE:
@@ -685,6 +692,15 @@ func (a *App) apply(t *Tx, cli *whatsmeow.Client, e *events.Message, web *waWeb.
 	}
 	if e.IsEdit {
 		out.Edited = true
+	}
+	if chat != statusChat && out.Kind != "system" {
+		exp := int64(contextOf(m).GetExpiration())
+		if exp == 0 {
+			exp = int64(web.GetEphemeralDuration())
+		}
+		if exp > 0 && web.GetKeepInChat().GetKeepType() != waE2E.KeepType_KEEP_FOR_ALL {
+			out.Expires = out.TS + exp*1000
+		}
 	}
 	raw, _ := proto.Marshal(m)
 	row := &Row{Msg: out, SenderRaw: e.Info.Sender.ToNonAD().String(), ChatRaw: e.Info.Chat.ToNonAD().String(), Raw: raw}
@@ -765,8 +781,12 @@ func (a *App) revoke(t *Tx, chat, by, id string) {
 	if r == nil || r.Msg.Revoked {
 		return
 	}
-	if by != r.Msg.Sender && !strings.HasSuffix(chat, "@g.us") && chat != statusChat {
-		return // in a direct chat only the author can delete for everyone
+	if by != r.Msg.Sender && chat != statusChat {
+		// Only the author can delete for everyone, or a group's admins.
+		g := t.Group(chat)
+		if !strings.HasSuffix(chat, "@g.us") || g != nil && len(g.Members) > 0 && !g.admin(by) {
+			return
+		}
 	}
 	if chat == statusChat {
 		t.Remove(chat, id)
@@ -774,6 +794,8 @@ func (a *App) revoke(t *Tx, chat, by, id string) {
 	}
 	m := r.Msg
 	wasUnread := !m.FromMe && m.TS > t.Chat(chat).ReadTS
+	t.leaked = t.leaked || m.Secret != ""
+	t.gone = append(t.gone, Removed{Chat: chat, ID: id})
 	r.Msg = &Message{ID: m.ID, Chat: m.Chat, Sender: m.Sender, FromMe: m.FromMe, TS: m.TS, Kind: "text", Revoked: true, Status: m.Status}
 	r.Raw = nil
 	t.Save(r)

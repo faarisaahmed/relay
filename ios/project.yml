@@ -43,7 +43,6 @@ targets:
         UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
         CFBundleDocumentTypes: [{ CFBundleTypeName: Files to send, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [public.image, public.movie, public.audio, public.content, public.data] }]
         LSSupportsOpeningDocumentsInPlace: false
-        CFBundleURLTypes: [{ CFBundleURLName: relay, CFBundleURLSchemes: [relay] }]
         # The Mac's own certificate is pinned in code instead (API.swift).
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         NSLocalNetworkUsageDescription: Relay connects to your Mac over Wi-Fi to load your chats.

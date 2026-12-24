@@ -140,7 +140,7 @@ struct ChatView: View {
             Spacer(minLength: 0)
             Text("\(l.count) selected").font(.subheadline).foregroundStyle(Theme.faint).fixedSize()
             Spacer(minLength: 0)
-            Button { UIPasteboard.general.string = words.map { app.readable($0.body, $0.mentions) }.joined(separator: "\n"); chat.pick(nil) } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy").disabled(words.isEmpty)
+            Button { Reveal.shared.with(words) { Clip.copy(words.map { app.readable($0.body, $0.mentions) }.joined(separator: "\n"), secret: words.contains(where: \.hides)); chat.pick(nil) } } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("Copy").disabled(words.isEmpty)
             Button { l.filter { !$0.isStarred }.forEach(chat.star); chat.pick(nil) } label: { Image(systemName: "star") }.accessibilityLabel("Star").disabled(l.isEmpty)
             Button { forwardAll = true } label: { Image(systemName: "arrowshape.turn.up.right") }.accessibilityLabel("Forward").disabled(l.isEmpty || l.contains { $0.once || $0.isRevoked || ["poll", "event", "invite", "unsupported"].contains($0.kind) })
             Button { deleteAll = true } label: { Image(systemName: "trash") }.tint(.red).accessibilityLabel("Delete").disabled(l.isEmpty)
@@ -168,16 +168,16 @@ struct ChatView: View {
         case .pin: if m.isPinned { app.pin(m, days: 0) } else { pinning = m }
         case .remind: remind = m
         case .cancel: canceling = m
-        case .copy: UIPasteboard.general.string = app.readable(m.body, m.mentions)
+        case .copy: Reveal.shared.with([m]) { Clip.copy(app.readable(m.body, m.mentions), secret: m.hides) }
         case .forward: forwarding = m
-        case .edit: chat.reply = nil; chat.editing = m
+        case .edit: Reveal.shared.with([m]) { chat.reply = nil; chat.editing = m }
         case .star: chat.star(m)
         case .info: info = m
         case .delete: deleting = m
         case .retry: app.retry(m)
         case .privately: app.carry = m; app.push(.chat(m.sender))
         case .select: chat.pick(m)
-        case .translate: translating = app.readable(m.body, m.mentions)
+        case .translate: Reveal.shared.with([m]) { translating = app.readable(m.body, m.mentions) }
         case .emoji: showEmoji = m
         }
     }

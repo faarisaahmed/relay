@@ -65,7 +65,7 @@ For one chat, open its details to set a wallpaper or a name only you see.
 
 ## Away from home
 
-Install Tailscale on the Mac and the iPhone, then run `./relay.sh start`. Open the app once at home so it learns the new address. Any other route works too: set `"publicURL"` in the config file to its https address.
+Install Tailscale on the Mac and the iPhone, then run `./relay.sh start`. Open the app once at home so it learns the new address. Any other route works too, if it ends at a proxy on the Mac. Set `"publicURL"` in `~/Library/Application Support/Relay/data/config.json` to its https address while Relay is running, then run `./relay.sh start`.
 
 ## GIF search
 
@@ -77,7 +77,24 @@ These need a paid Apple developer account. At developer.apple.com, make a key wi
 
     ./relay.sh push ~/Downloads/AuthKey_ABC1234567.p8 TEAMID1234
 
-Message text passes through Apple's servers to reach you. To leave it out, set `"hideContent": true` in `~/Library/Application Support/Relay/config.json` and run `./relay.sh start`.
+Notifications only say "New message", because their text would pass through Apple's servers. You can turn names and text on under Settings > Privacy in the app.
+
+## Safety
+
+What Relay does by itself:
+
+- **Encrypted storage.** Messages, attachments, backups and the WhatsApp keys are kept in an encrypted disk image on the Mac. Its random password is in your login keychain. If you lose that, link WhatsApp again.
+- **Hidden secrets.** Messages that look like passwords, codes, card or bank numbers are hidden until you tap them, and stay out of the chat list, notifications, quotes and exports. Settings > Privacy > Find passwords in chats lists them so you can delete them.
+- **Real deletion.** Deleted and disappearing messages also leave the search index, the attachments folder and the backups.
+- **A lock.** Face ID is on by default, and the app switcher shows a blank page.
+- **A private connection.** The phone only talks to a Mac with the right certificate, and the Mac ignores connections from the open internet.
+
+What you should do:
+
+- Turn on FileVault, use a strong Mac password, and keep macOS and iOS up to date. `./relay.sh check` lists what's missing.
+- Never share the pairing code. If you lose the phone, run `./relay.sh unpair`.
+
+What this can't do: while Relay runs, malware on your Mac account can read your chats. Spotting passwords is a guess, and misses photos, voice messages and plain words. No outside security expert has reviewed this code.
 
 ## Your main WhatsApp device
 
@@ -101,9 +118,10 @@ If WhatsApp says your iPhone needs an iOS update, take it seriously: old version
 ## Working on it
 
     cd server && go test -tags sqlite_fts5 .                                   # add RELAY_LARGE=1 -run Large -v for timings
+    cd server && RELAY_VAULT=1 go test -tags sqlite_fts5 -run Vault .         # the encrypted storage, with your real keychain
     cd server && go run -tags sqlite_fts5 . -dir /tmp/demo -demo run           # made-up chats
     ios/preview.sh /tmp/relay/app                                             # the iPhone app for the simulator, with its checks
     (cd server && go build -tags sqlite_fts5 -o /tmp/relay/relay .)
-    ios/check.sh /tmp/relay groups flow,custom updates calls more fourth offline   # runs them; needs Xcode
+    ios/check.sh /tmp/relay groups flow,custom updates calls more fourth offline safety   # runs them; needs Xcode
 
 After adding a Swift file, regenerate the project with XcodeGen (`cd ios && xcodegen`).

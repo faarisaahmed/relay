@@ -29,6 +29,8 @@ type Store struct {
 	groups   map[string]*Group
 
 	onChange func(*Delta)
+	onLeaked func()
+	onGone   func([]Removed)
 }
 
 // Row is a message plus what is needed to act on it later.
@@ -52,6 +54,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS messages_id ON messages(chat, id);
 CREATE INDEX IF NOT EXISTS messages_ts ON messages(chat, ts);
 CREATE INDEX IF NOT EXISTS messages_seq ON messages(seq) WHERE seq > 0;
 CREATE INDEX IF NOT EXISTS messages_star ON messages(ts) WHERE starred = 1;
+CREATE INDEX IF NOT EXISTS messages_expires ON messages(json_extract(doc,'$.expires')) WHERE json_extract(doc,'$.expires') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_secret ON messages(ts) WHERE json_extract(doc,'$.secret') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_kind ON messages(chat, kind, ts);
 CREATE TABLE IF NOT EXISTS removed(chat TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(chat, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS removed_seq ON removed(seq);
@@ -66,7 +70,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, content='', contentless_
 `
 
 func OpenStore(path string) (*Store, error) {
-	db, err := sql.Open("sqlite3", "file:"+path+"?_journal_mode=WAL&_synchronous=NORMAL&_busy_timeout=10000&_cache_size=-32000&_txlock=immediate")
+	db, err := sql.Open("sqlite3", "file:"+path+"?_journal_mode=WAL&_synchronous=NORMAL&_busy_timeout=10000&_cache_size=-32000&_txlock=immediate&_secure_delete=on")
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +78,7 @@ func OpenStore(path string) (*Store, error) {
 	if _, err = db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
-	s := &Store{db: db, chats: map[string]*Chat{}, contacts: map[string]*Contact{}, groups: map[string]*Group{}, onChange: func(*Delta) {}}
+	s := &Store{db: db, chats: map[string]*Chat{}, contacts: map[string]*Contact{}, groups: map[string]*Group{}, onChange: func(*Delta) {}, onLeaked: func() {}, onGone: func([]Removed) {}}
 	_ = db.QueryRow(`SELECT v FROM meta WHERE k='seq'`).Scan(&s.seq)
 	_ = db.QueryRow(`SELECT v FROM meta WHERE k='epoch'`).Scan(&s.ep)
 	if s.ep == 0 {
@@ -129,6 +133,8 @@ type Tx struct {
 	msgs    []*Message
 	removed []Removed
 	wipe    []string
+	leaked  bool      // a message with a secret was deleted
+	gone    []Removed // messages whose attachments must go too
 	err     error
 }
 
@@ -190,6 +196,12 @@ func (s *Store) Update(history bool, f func(*Tx)) error {
 	s.seq, s.ep = t.seq, ep
 	if changed {
 		s.onChange(d)
+	}
+	if len(t.gone) > 0 {
+		s.onGone(t.gone)
+	}
+	if t.leaked {
+		s.onLeaked()
 	}
 	return nil
 }
@@ -309,8 +321,16 @@ func (t *Tx) Insert(r *Row) bool {
 		if old.Msg.Revoked {
 			return false
 		}
+		if old.Msg.FromMe != m.FromMe || old.Msg.Sender != m.Sender && old.Msg.Sender != "" && m.Sender != "" {
+			return false // nobody may replace someone else's message by reusing its id
+		}
 		// Keep whatever arrived separately from the message body.
 		m.TS, m.Starred = old.Msg.TS, m.Starred || old.Msg.Starred
+		m.Expires = old.Msg.Expires // it may have been kept
+		m.Safe = m.Safe || old.Msg.Safe && m.Text == old.Msg.Text
+		if m.Text == old.Msg.Text {
+			m.Secret = old.Msg.Secret
+		}
 		m.Status = max(m.Status, old.Msg.Status)
 		m.Edited = m.Edited || old.Msg.Edited
 		if len(m.Reactions) == 0 {
@@ -368,6 +388,7 @@ func (t *Tx) Save(r *Row) { t.save(r, false) }
 
 func (t *Tx) save(r *Row, isNew bool) {
 	m := r.Msg
+	t.flag(m, isNew)
 	if !t.history {
 		t.seq++
 		m.Seq = t.seq
@@ -397,7 +418,7 @@ func (t *Tx) save(r *Row, isNew bool) {
 	}
 	c := t.Chat(m.Chat)
 	if c.Last == nil || m.TS >= c.Last.TS || c.Last.ID == m.ID {
-		c.Last = &Last{ID: m.ID, Sender: m.Sender, FromMe: m.FromMe, Kind: m.Kind, Text: clip(m.Text, 200), Status: m.Status, Revoked: m.Revoked, TS: m.TS}
+		c.Last = lastOf(m)
 		if m.Media != nil {
 			c.Last.File = m.Media.File
 		}
@@ -438,15 +459,25 @@ func searchText(m *Message) string {
 }
 
 func (t *Tx) Remove(chat, id string) {
+	t.leaking(`chat=? AND id=?`, chat, id)
 	t.exec(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat=? AND id=?)`, chat, id)
 	t.exec(`DELETE FROM messages WHERE chat=? AND id=?`, chat, id)
 	t.exec(`DELETE FROM receipts WHERE chat=? AND id=?`, chat, id)
 	t.exec(`DELETE FROM pins WHERE chat=? AND id=?`, chat, id)
+	t.gone = append(t.gone, Removed{Chat: chat, ID: id})
 	t.tombstone(chat, id)
 	if t.HasChat(chat) {
 		if c := t.Chat(chat); c.Last != nil && c.Last.ID == id {
 			t.refreshLast(c)
 		}
+	}
+}
+
+// leaking notes that a secret is about to be deleted, so that backups forget it too.
+func (t *Tx) leaking(where string, args ...any) {
+	var n int
+	if t.err == nil && t.tx.QueryRow(`SELECT 1 FROM messages WHERE `+where+` AND json_extract(doc,'$.secret') IS NOT NULL LIMIT 1`, args...).Scan(&n) == nil {
+		t.leaked = true
 	}
 }
 
@@ -469,11 +500,33 @@ func (t *Tx) refreshLast(c *Chat) {
 		return
 	}
 	m := r.Msg
-	c.Last = &Last{ID: m.ID, Sender: m.Sender, FromMe: m.FromMe, Kind: m.Kind, Text: clip(m.Text, 200), Status: m.Status, Revoked: m.Revoked, TS: m.TS}
+	c.Last = lastOf(m)
 }
+
+func lastOf(m *Message) *Last {
+	return &Last{ID: m.ID, Sender: m.Sender, FromMe: m.FromMe, Kind: m.Kind, Text: pick(m.hides(), hiddenText, clip(m.Text, 200)), Status: m.Status, Revoked: m.Revoked, TS: m.TS}
+}
+
+// hides is true if a message's text shouldn't show up outside its chat.
+func (m *Message) hides() bool { return m.Secret != "" && m.Secret != "file" }
 
 // Clear deletes a chat's messages, and the chat itself unless keep is set.
 func (t *Tx) Clear(chat string, keep bool) {
+	t.leaking(`chat=?`, chat)
+	if t.err == nil {
+		rows, err := t.tx.Query(`SELECT id FROM messages WHERE chat=? AND kind NOT IN ('text','system')`, chat)
+		if err != nil {
+			t.err = err
+			return
+		}
+		for rows.Next() {
+			g := Removed{Chat: chat}
+			if rows.Scan(&g.ID) == nil {
+				t.gone = append(t.gone, g)
+			}
+		}
+		rows.Close()
+	}
 	t.exec(`DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat=?)`, chat)
 	t.exec(`DELETE FROM messages WHERE chat=?`, chat)
 	t.exec(`DELETE FROM receipts WHERE chat=?`, chat)
@@ -919,5 +972,20 @@ func (s *Store) Wipe() error {
 	s.ep++
 	s.chats, s.contacts, s.groups = map[string]*Chat{}, map[string]*Contact{}, map[string]*Group{}
 	s.onChange(&Delta{T: "delta", Seq: s.seq, Epoch: s.ep})
-	return nil
+	if err = s.Shred(); err == nil {
+		_, err = s.db.Exec(`VACUUM; PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	return err
+}
+
+// Shred clears what deleting leaves behind. Rows are overwritten right away,
+// but the search index and the write-ahead log keep copies until this runs.
+func (s *Store) Shred() error {
+	_, err := s.db.Exec(`INSERT INTO fts(fts) VALUES('optimize'); PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}
+
+// Expired lists messages whose time to disappear has come.
+func (s *Store) Expired(now int64) ([]*Message, error) {
+	return queryMessages(s.db, `SELECT doc FROM messages WHERE json_extract(doc,'$.expires') < ? LIMIT 5000`, now)
 }

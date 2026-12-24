@@ -356,6 +356,43 @@ extension Flow {
     }
 
     /// Privacy, search by kind, open polls, guests, highlights, scans and codes.
+    func safety() async {
+        let chat = ChatModel(jid, app)
+        _ = await until { chat.loaded }
+        let q = SendRequest(chat: jid, text: "The password is Bluefish77!"), plainly = SendRequest(chat: jid, text: "Shall we say Tuesday?")
+        app.send(q); app.send(plainly)
+        check("a password is spotted", await until { chat.message(q.id)?.hides == true })
+        check("an ordinary message isn't", await until { (chat.message(plainly.id)?.status ?? 0) > 0 } && chat.message(plainly.id)?.hides == false)
+        if let m = chat.message(q.id) {
+            check("hidden in previews", !app.summary(m).contains("Bluefish"), app.summary(m))
+            Reveal.shared.show(m)
+            check("shown after a tap", await until { Reveal.shared.shown.contains(m.key) })
+            Reveal.shared.hide(m)
+        }
+        let last = SendRequest(chat: jid, text: "PIN: 4821")
+        app.send(last)
+        check("hidden in the chat list", await until { app.chats[jid]?.last?.id == last.id && app.chats[jid]?.last?.text?.contains("Hidden") == true })
+        var l: [Message] = (try? await app.api?.get("secrets")) ?? []
+        check("listed", l.contains { $0.id == q.id } && l.contains { $0.id == last.id } && !l.contains { $0.id == plainly.id }, "\(l.count)")
+        if let m = l.first(where: { $0.id == last.id }) { app.trust(m) }
+        check("your word counts", await until { chat.message(last.id)?.hides == false })
+        try? await app.api?.act("delete", ["chat": .s(jid), "id": .s(q.id)])
+        l = (try? await app.api?.get("secrets")) ?? []
+        check("deleted", !l.contains { $0.id == q.id } && !l.contains { $0.id == last.id })
+
+        Drafts.set(jid, "half a thought")
+        check("drafts are kept", Drafts.get(jid) == "half a thought")
+        Drafts.set(jid, nil)
+        check("chats stay out of backups", (try? AppModel.root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true)
+        if var p = Pairing.load() {
+            p.f = String(repeating: "0", count: 64)
+            check("another Mac's certificate is refused", await API(p).locate() == nil)
+        }
+        Shield.shared.cover()
+        check("the shield covers everything", Shield.shared.covering)
+        Shield.shared.uncover()
+    }
+
     func fourth() async {
         let yard = "120363000000000012@g.us", garden = ChatModel("120363000000000012@g.us", app)
         _ = await until { garden.loaded }

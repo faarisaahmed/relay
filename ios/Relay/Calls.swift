@@ -190,7 +190,7 @@ final class Calls: NSObject, ObservableObject {
 
     func start(_ chat: String, video: Bool) { start(Wanted(chat: chat, video: video)) }
     func start(people: [String], video: Bool) { if people.count == 1 { start(people[0], video: video) } else if !people.isEmpty { start(Wanted(video: video, people: people)) } }
-    func join(_ link: String) { start(Wanted(video: link.contains("/video/"), link: link)) }
+    func join(_ link: String) { start(Wanted(video: false, link: link)) }
 
     /// After a call nobody picked up: opens the chat, recording at once if asked.
     func leave(_ c: LiveCall?, speak: Bool) {

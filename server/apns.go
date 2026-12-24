@@ -27,7 +27,6 @@ type APNsConfig struct {
 	KeyID    string `json:"keyID"`
 	TeamID   string `json:"teamID"`
 	BundleID string `json:"bundleID"`
-	Hide     bool   `json:"hideContent"` // send only "New message"
 }
 
 // Pusher delivers notifications straight from this Mac to Apple.
@@ -47,6 +46,9 @@ func NewPusher(a *App) (*Pusher, error) {
 		return nil, errors.New("not set up")
 	}
 	b, err := os.ReadFile(c.KeyFile)
+	if errors.Is(err, os.ErrNotExist) { // the folder moved, into the vault for example
+		b, err = os.ReadFile(a.path(filepath.Base(c.KeyFile)))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -85,9 +87,6 @@ func (a *App) setPush(file, team, bundle string) error {
 		return err
 	}
 	was, c := a.cfg.APNs, &APNsConfig{KeyFile: file, KeyID: id, TeamID: team, BundleID: bundle}
-	if was != nil {
-		c.Hide = was.Hide
-	}
 	a.cfg.APNs = c
 	if _, err = NewPusher(a); err == nil { // refuses anything that isn't a push key
 		c.KeyFile = a.path(name)
@@ -184,7 +183,10 @@ func (p *Pusher) alert(m *Message, c *Chat) {
 	if c.Group && m.Kind != "system" {
 		alert["body"] = a.store.NameOf(m.Sender) + ": " + alert["body"]
 	}
-	if p.cfg.Hide || c.Private {
+	if m.hides() {
+		alert["body"] = hiddenText
+	}
+	if !a.showText.Load() || c.Private {
 		alert = map[string]string{"title": "Relay", "body": "New message"}
 	}
 	payload, _ := json.Marshal(map[string]any{
@@ -196,7 +198,7 @@ func (p *Pusher) alert(m *Message, c *Chat) {
 
 // ring wakes the phone for a call, even if the app isn't running.
 func (p *Pusher) ring(c PhoneCall) {
-	call := map[string]any{"id": c.ID, "chat": c.Chat, "video": c.Video, "name": pick(p.cfg.Hide || p.app.isPrivate(c.Chat), "", p.app.store.NameOf(c.Chat))}
+	call := map[string]any{"id": c.ID, "chat": c.Chat, "video": c.Video, "name": pick(!p.app.showText.Load() || p.app.isPrivate(c.Chat), "", p.app.store.NameOf(c.Chat))}
 	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{}, "call": call})
 	p.deliver(true, payload, c.ID)
 }

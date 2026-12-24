@@ -3,16 +3,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -22,9 +24,11 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,11 +45,12 @@ var setupPage []byte
 func main() {
 	home, _ := os.UserHomeDir()
 	dir := flag.String("dir", filepath.Join(home, "Library/Application Support/Relay"), "where messages and settings are kept")
+	base := flag.String("vault", "", "keep everything encrypted in this folder instead of -dir")
 	demo := flag.Bool("demo", false, "serve made-up chats instead of WhatsApp")
 	port := flag.Int("port", 0, "override the phone port")
 	admin := flag.Int("admin-port", 0, "override the setup page port")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | setup-url | push <key.p8> <team id> <bundle id>")
+		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | unpair | setup-url | push <key.p8> <team id> <bundle id>")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -53,40 +58,109 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	a, err := NewApp(ctx, *dir)
+	os.Exit(func() int {
+		var v *vault
+		if *base != "" {
+			var err error
+			was := mounted(filepath.Join(*base, "data"))
+			if v, err = openVault(*base); err != nil {
+				log.Print(err)
+				return 1
+			}
+			*dir = v.mount
+			if !was || flag.Arg(0) == "" || flag.Arg(0) == "run" { // whoever opens it closes it
+				defer func() {
+					if err := v.close(); err != nil {
+						log.Printf("close the vault: %v", err)
+					}
+				}()
+			}
+		}
+		if err := command(ctx, *dir, v, *port, *admin, *demo); err != nil {
+			log.Print(err)
+			return 1
+		}
+		return 0
+	}())
+}
+
+func command(ctx context.Context, dir string, v *vault, port, admin int, demo bool) error {
+	a, err := NewApp(ctx, dir)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if *port != 0 {
-		a.cfg.Port = *port
+	defer a.store.Close()
+	a.vault = v
+	if port != 0 {
+		a.cfg.Port = port
 	}
-	if *admin != 0 {
-		a.cfg.AdminPort = *admin
+	if admin != 0 {
+		a.cfg.AdminPort = admin
 	}
 	cert, err := a.certificate()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	switch flag.Arg(0) {
 	case "", "run":
-		if err = a.run(ctx, cert, *demo); err != nil {
-			log.Fatal(err)
-		}
+		return a.run(ctx, cert, demo)
 	case "pair":
 		fmt.Println("Scan this in the Relay app. It grants full access to your chats, so don't share it.")
 		qrterminal.GenerateHalfBlock(a.PairLink(), qrterminal.L, os.Stdout)
 		fmt.Println(a.PairLink())
+	case "unpair":
+		if err = a.Unpair(); err != nil {
+			return err
+		}
+		fmt.Println("Every phone is unpaired. Scan the new code to pair yours again.")
 	case "setup-url":
-		fmt.Printf("http://127.0.0.1:%d/?k=%s\n", a.cfg.AdminPort, a.cfg.AdminKey)
+		fmt.Printf("http://127.0.0.1:%d/?k=%s\n", a.cfg.AdminPort, a.setupKey(time.Now()))
 	case "push":
 		if err = a.setPush(flag.Arg(1), flag.Arg(2), flag.Arg(3)); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Println("Notifications are set up.")
 	default:
 		flag.Usage()
-		os.Exit(2)
+		return errors.New("unknown command")
 	}
+	return nil
+}
+
+// Unpair makes the old pairing code useless, and stops notifications to
+// phones that used it.
+func (a *App) Unpair() error {
+	a.cfg.Token, a.cfg.AdminKey = randomKey(32), randomKey(16)
+	if err := a.saveConfig(); err != nil {
+		return err
+	}
+	_, err := a.store.db.Exec(`DELETE FROM devices; DELETE FROM ringers`)
+	return err
+}
+
+// homeOnly drops connections from the open internet, in case a router passes
+// them on. The phone comes in over the home network or Tailscale.
+type homeOnly struct{ net.Listener }
+
+func (l homeOnly) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil || nearby(c.RemoteAddr()) {
+			return c, err
+		}
+		_ = c.Close()
+	}
+}
+
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+func nearby(a net.Addr) bool {
+	p, err := netip.ParseAddrPort(a.String())
+	if err != nil {
+		return false
+	}
+	ip := p.Addr().Unmap()
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip)
 }
 
 func (a *App) run(ctx context.Context, cert tls.Certificate, demo bool) error {
@@ -102,7 +176,7 @@ func (a *App) run(ctx context.Context, cert tls.Certificate, demo bool) error {
 		return err
 	}
 	fail := make(chan error, 2)
-	tl := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}})
+	tl := tls.NewListener(homeOnly{ln}, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}})
 	go func() { fail <- api.Serve(tl) }()
 	go func() { fail <- adm.Serve(aln) }()
 	a.log("listening for the phone on port %d", a.cfg.Port)
@@ -172,12 +246,13 @@ func (a *App) certificate() (tls.Certificate, error) {
 }
 
 // adminRoutes serves the setup page. It only listens on this Mac, needs the
-// key from the setup link, and refuses requests other websites could forge.
+// one-time key from the setup link, and refuses requests other websites could
+// forge. The page then works for half an hour, and only where it was opened.
 func (a *App) adminRoutes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(setupPage)
+		_, _ = w.Write(bytes.Replace(setupPage, []byte("SESSION"), []byte(a.openSetup()), 1))
 	})
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.State()
@@ -203,12 +278,55 @@ func (a *App) adminRoutes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
-		if r.Host != host || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("k")), []byte(a.cfg.AdminKey)) != 1 {
+		w.Header().Set("Cache-Control", "no-store")
+		k := r.URL.Query().Get("k")
+		if r.Host != host || !pick(r.URL.Path == "/", a.takeSetupKey, a.inSetup)(k) {
 			http.Error(w, "Open this page with: ./relay.sh setup", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// setupKey opens the setup page once, within five minutes. The command that
+// makes it runs beside the bridge, so it is signed with a key both know.
+func (a *App) setupKey(now time.Time) string {
+	t := fmt.Sprintf("%d-%s", now.Add(5*time.Minute).Unix(), randomKey(6))
+	h := hmac.New(sha256.New, []byte(a.cfg.AdminKey))
+	h.Write([]byte(t))
+	return t + "." + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+func (a *App) takeSetupKey(k string) bool {
+	t, sig, _ := strings.Cut(k, ".")
+	h := hmac.New(sha256.New, []byte(a.cfg.AdminKey))
+	h.Write([]byte(t))
+	until, _, _ := strings.Cut(t, "-")
+	sec, err := strconv.ParseInt(until, 10, 64)
+	if err != nil || time.Now().Unix() > sec || !hmac.Equal([]byte(sig), []byte(base64.RawURLEncoding.EncodeToString(h.Sum(nil)))) {
+		return false
+	}
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.usedKeys[t] {
+		return false
+	}
+	a.usedKeys[t] = true
+	return true
+}
+
+func (a *App) openSetup() string {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	s := randomKey(32)
+	a.setups[s] = time.Now().Add(30 * time.Minute)
+	return s
+}
+
+func (a *App) inSetup(s string) bool {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	return time.Now().Before(a.setups[s])
 }
 
 // PairCode links WhatsApp with a typed code instead of the QR code, for when

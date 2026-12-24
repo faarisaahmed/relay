@@ -136,6 +136,9 @@ func (a *App) Send(ctx context.Context, q *SendReq) (*Message, error) {
 	if !a.fill(out, msg) {
 		return nil, errors.New("nothing to send")
 	}
+	if exp := int64(contextOf(unwrap(msg)).GetExpiration()); exp > 0 {
+		out.Expires = out.TS + exp*1000
+	}
 	raw, _ := proto.Marshal(msg)
 	a.update(false, func(t *Tx) {
 		row := &Row{Msg: out, SenderRaw: a.me(), ChatRaw: to.String(), Raw: raw}
@@ -536,6 +539,7 @@ func (a *App) Delete(ctx context.Context, chat, id string, everyone bool) error 
 		} else {
 			t.Remove(chat, id)
 		}
+		t.leaked = true // you wanted it gone, so backups forget it too
 	})
 	return nil
 }
@@ -738,7 +742,7 @@ func (a *App) ChatAction(ctx context.Context, chat, action string, value int64) 
 		edit(func(c *Chat) { c.MarkedUnread = true })
 	case "delete":
 		set(appstate.BuildDeleteChat(target, ts, key, true))
-		local = func(t *Tx) { t.Clear(chat, false) }
+		local = func(t *Tx) { t.Clear(chat, false); t.leaked = true }
 	case "ephemeral":
 		edit(func(c *Chat) { c.Ephemeral = uint32(value) })
 	default:

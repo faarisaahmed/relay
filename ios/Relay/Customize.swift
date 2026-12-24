@@ -404,11 +404,12 @@ struct SnippetsView: View {
 
 struct PrivacySettings: View {
     @ObservedObject private var style = Style.shared
-    @AppStorage("lock") private var lock = false
+    @AppStorage("lock") private var lock = Unlock.byDefault
     @EnvironmentObject var app: AppModel
     var body: some View {
         Form { Group {
-            Section { Toggle("Require Face ID", isOn: $lock) }
+            Section { Toggle("Require Face ID", isOn: Binding(get: { lock }, set: { on in Task { if on { lock = true } else if await Unlock.ask("Turn off the lock") { lock = false } } })) } footer: { Text("Asks when you open Relay and before showing a hidden message.") }
+            SafetySettings()
             Section { Toggle("Warn me about strangers", isOn: $style.prefs.strangers) } footer: { Text("Shows what's known about someone new before you answer.") }
             Section {
                 Toggle("Send read receipts", isOn: Binding(get: { !style.prefs.hideRead }, set: { style.prefs.hideRead = !$0 }))

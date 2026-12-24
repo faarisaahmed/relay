@@ -99,6 +99,7 @@ struct Bubble: View {
     let right: Bool
     var album: [Message] = []
     let open: (Message) -> Void
+    @ObservedObject private var reveal = Reveal.shared
     @EnvironmentObject var app: AppModel
     @Environment(\.colorScheme) var scheme
     @ScaledMetric(relativeTo: .body) private var size = 17.0
@@ -151,7 +152,7 @@ struct Bubble: View {
                 if bare {
                     VStack(alignment: .trailing, spacing: 0) { Text(m.body).font(.system(size: 46)); Meta(m: m).padding(3).background(Theme.canvas.opacity(0.8), in: Capsule()) }
                 } else {
-                    if let l = m.link { LinkCard(l: l, id: m.id).padding(.bottom, 5) }
+                    if let l = m.link, !m.hides { LinkCard(l: l, id: m.id).padding(.bottom, 5) }
                     words
                 }
             case "image", "video", "ptv": VisualView(m: m, open: open); if !m.body.isEmpty { words.padding(.horizontal, 7).padding(.top, 5).padding(.bottom, 2) }
@@ -168,7 +169,13 @@ struct Bubble: View {
         }
     }
 
-    private var words: some View {
+    @ViewBuilder private var words: some View {
+        if m.hides && !reveal.shown.contains(m.key) {
+            Button { reveal.show(m) } label: { line(Text("\(Image(systemName: "lock.fill")) Looks like \(Message.label(m.secret)). Tap to show").foregroundColor(ink.accent)) }.buttonStyle(.plain)
+        } else { plain }
+    }
+
+    private var plain: some View {
         let names = (m.mentions ?? []).map { let n = app.name($0); return n.hasPrefix("~") ? String(n.dropFirst()) : n } + (m.everyone ?? false ? ["all"] : [])
         return line(Text(Formatter.rich(app.readable(m.body, m.mentions), names: names, key: "\(m.id)|\(m.edited ?? false)|\(m.body.hashValue)|\(row.names)|\(Style.shared.version)|\(scheme)", accent: ink.accent)))
     }

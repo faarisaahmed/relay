@@ -33,7 +33,8 @@
   </div>
 </main>
 <script>
-  const k = location.search, $ = id => document.getElementById(id)
+  const k = '?k=SESSION', $ = id => document.getElementById(id)
+  history.replaceState(null, '', '/') // the link worked once and needn't be remembered
   $('pair').src = '/pair.png' + k
   async function tick() {
     try {
@@ -42,7 +43,7 @@
       $('linked').hidden = !linked; $('linked').textContent = `Linked as ${s.name || ''} +${s.me}`
       $('link').hidden = !s.qr
       if (s.qr) $('link').src = '/link.png' + k + '&t=' + Date.now()
-    } catch { $('status').textContent = 'The bridge is not running. Start it with ./relay.sh start' }
+    } catch { $('status').textContent = 'This page has expired or the bridge is not running. Open it again with ./relay.sh setup' }
   }
   tick(); setInterval(tick, 3000)
 </script>

@@ -50,6 +50,8 @@ enum Preview {
             case "nobody": Calls.shared.start("15550100002@s.whatsapp.net", video: false); await wait(0.4); if var c = Calls.shared.call { c.phase = "ended"; c.reason = "unanswered"; Calls.shared.update(c) }
             case "party": await Flow(app).party()
             case "fourth": await Flow(app).fourth(); continue
+            case "safety": await Flow(app).safety(); continue
+            case "cover": Shield.shared.cover()
             case "more": await Flow(app).more(); continue
             case "groups": await Flow(app).groups(); continue
             case "place": app.tab = 3; app.places = [.community(p[1])]
@@ -131,6 +133,8 @@ enum Preview {
         case "scheduled": v = AnyView(LaterView())
         case "requests": v = AnyView(Requests(jid: "120363000000000012@g.us"))
         case "privacy": v = AnyView(PrivacySettings())
+        case "secrets": v = AnyView(SecretsView())
+        case "mac": v = AnyView(MacView())
         default: v = AnyView(ChattingSettings())
         }
         let c = UIHostingController(rootView: NavigationStack { v }.environmentObject(app))

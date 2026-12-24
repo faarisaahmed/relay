@@ -515,8 +515,13 @@ func TestSetupPageIsLocalOnly(t *testing.T) {
 		return w.Code
 	}
 	good := fmt.Sprintf("127.0.0.1:%d", a.cfg.AdminPort)
-	if try(good, "/pair.png?k="+a.cfg.AdminKey) != 200 || try(good, "/pair.png") != 403 || try("evil.example", "/pair.png?k="+a.cfg.AdminKey) != 403 {
+	s := a.openSetup()
+	if try(good, "/pair.png?k="+s) != 200 || try(good, "/pair.png") != 403 || try("evil.example", "/pair.png?k="+s) != 403 || try(good, "/pair.png?k="+a.cfg.AdminKey) != 403 {
 		t.Fatal("setup page checks")
+	}
+	k := a.setupKey(time.Now())
+	if try(good, "/pair.png?k="+k) != 403 || try(good, "/?k="+k+"x") != 403 || try(good, "/?k="+k) != 200 || try(good, "/?k="+k) != 403 || try(good, "/?k="+a.setupKey(time.Now().Add(-time.Hour))) != 403 {
+		t.Fatal("setup links work more than once, or too long")
 	}
 	st, _ := os.Stat(a.path("config.json"))
 	if st.Mode().Perm() != 0o600 {
