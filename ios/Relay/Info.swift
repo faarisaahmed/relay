@@ -14,7 +14,6 @@ struct InfoView: View {
     @State private var draft = ""
     @State private var ask: Ask?
     @State private var link: String?
-    @State private var nick = false
     @State private var find = ""
     @State private var newPhoto: PhotosPickerItem?
     @State private var tagging = false
@@ -34,12 +33,6 @@ struct InfoView: View {
             Button("Save") { if let e = editing { act(e, name: draft) } }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Name on this phone", isPresented: $nick) {
-            TextField("Name", text: $draft)
-            Button("Save") { app.rename(jid, draft) }
-            if Style.shared.prefs.nicknames[jid] != nil { Button("Use their usual name") { app.rename(jid, "") } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Only you see this, and only in Relay.") }
         .confirmationDialog("", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), presenting: ask) { a in
             switch a {
             case .leave: Button(community ? "Leave community and its groups" : "Leave group", role: .destructive) { act("leave") }
@@ -56,7 +49,7 @@ struct InfoView: View {
     }
 
     private var listing: some View {
-        List { top; about; calling; options; adminPart; people; ending }
+        List { Group { top; about; calling; options; adminPart; people; ending }.listRowBackground(Theme.theirs) }
         .themed()
         .navigationTitle(community ? "Community" : isGroup ? "Group" : "Contact").navigationBarTitleDisplayMode(.inline)
         .task(id: app.groupVersion) { await load() }
@@ -69,9 +62,9 @@ struct InfoView: View {
     @ViewBuilder private var top: some View {
             Section {
                 VStack(spacing: 8) {
-                    Button { bigPhoto = photo != nil } label: { Group { if let p = photo { Image(uiImage: p).resizable().scaledToFill().frame(width: 116, height: 116).clipShape(Circle()) } else { Avatar(jid: jid, size: 116) } } }.buttonStyle(.plain).accessibilityLabel("Profile photo")
+                    Button { bigPhoto = photo != nil } label: { Group { if let p = photo, Style.shared.prefs.touches[jid]?.photo == nil { Image(uiImage: p).resizable().scaledToFill().frame(width: 116, height: 116).clipShape(Circle()) } else { Avatar(jid: jid, size: 116) } } }.buttonStyle(.plain).accessibilityLabel("Profile photo")
                     if canEdit { PhotosPicker(selection: $newPhoto, matching: .images) { Text("Change photo").font(.footnote) }.buttonStyle(.borderless) }
-                    HStack { Text(app.title(jid)).font(.title2.weight(.semibold)).multilineTextAlignment(.center); if canEdit { Button { draft = group?.name ?? ""; editing = "name" } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Rename group") } else if !isGroup && jid != app.me { Button { draft = Style.shared.prefs.nicknames[jid] ?? app.name(jid); nick = true } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Change name on this phone") } }
+                    HStack { Text(app.title(jid)).font(.title2.weight(.semibold)).multilineTextAlignment(.center); if canEdit { Button { draft = group?.name ?? ""; editing = "name" } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Rename group") } else if !isGroup && jid != app.me { Button { app.push(.look(jid)) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Change name on this phone") } }
                     if jid.hasSuffix("@lid"), let u = app.contacts[jid]?.push, u.hasPrefix("@") { Text(u).foregroundStyle(Theme.faint).textSelection(.enabled) }
                     if let p = app.contacts[jid]?.phone { Text(AppModel.phone(String(p.dropFirst()))).foregroundStyle(Theme.faint).textSelection(.enabled) } else if isGroup { Text("\(community ? "Community" : "Group") · \(group?.members?.count ?? 0) members").foregroundStyle(Theme.faint) }
                 }.frame(maxWidth: .infinity)
@@ -87,7 +80,7 @@ struct InfoView: View {
                     if canEdit { Button("Edit description") { draft = group?.topic ?? ""; editing = "topic" } }
                 }
             }
-            if !isGroup, jid != app.me { Section { TextField("Birthday, how you met, anything", text: Binding(get: { Style.shared.prefs.notes[jid] ?? "" }, set: { Style.shared.prefs.notes[jid] = $0.isEmpty ? nil : $0 }), axis: .vertical) } header: { Text("Private note") } footer: { Text("Only on this phone.") } }
+            if !isGroup, jid != app.me { Section { TextField("Birthday, how you met, anything", text: Binding(get: { Style.shared.prefs.notes[jid] ?? "" }, set: { Style.shared.prefs.notes[jid] = $0.isEmpty ? nil : $0 }), axis: .vertical) } header: { Text("Private note").font(.footnote) } footer: { Text("Only on this phone.") } }
     }
 
     @ViewBuilder private var calling: some View {
@@ -105,6 +98,7 @@ struct InfoView: View {
                 NavigationLink {
                     WallpaperEditor(title: "Wallpaper for this chat", w: Binding(get: { Style.shared.wallpaper(jid) }, set: { Style.shared.prefs.wallpapers[jid] = $0 }), clear: { Style.shared.prefs.wallpapers[jid] = nil })
                 } label: { row("Wallpaper", "photo") }
+                if jid != app.me { Button { app.push(.look(jid)) } label: { row("Nickname, photo and color", "person.text.rectangle") } }
                 if let c = chat {
                     HStack { row("Mute", "bell.slash"); Spacer(); Menu(c.isMuted ? ((c.mutedUntil ?? 0) == -1 ? "Always" : "Until " + Clock.full(Date(timeIntervalSince1970: Double(c.mutedUntil ?? 0) / 1000))) : "Off") { MuteMenu(c: c) } }
                     Picker(selection: Binding(get: { c.ephemeral ?? 0 }, set: { app.set(c, "ephemeral", Int64($0)) })) {

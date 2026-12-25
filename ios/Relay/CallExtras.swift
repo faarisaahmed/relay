@@ -80,7 +80,7 @@ struct CallsView: View {
                 }.listRowBackground(Theme.theirs)
             }.themed()
         }
-        .tint(Theme.accent).navigationTitle("Calls")
+        .tint(Theme.accent).header("Calls")
         .task(id: app.connection) { await load() }.onAppear { Task { await load() } }.refreshable { await load() }
         .onReceive(Calls.shared.$ending) { _ in Task { try? await Task.sleep(nanoseconds: 600_000_000); await load() } }
         .sheet(isPresented: $picking) {

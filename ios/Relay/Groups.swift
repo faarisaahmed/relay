@@ -30,7 +30,7 @@ struct CommunitiesView: View {
                 }
             }.listStyle(.insetGrouped)
         }
-        .themed().navigationTitle("Communities")
+        .themed().header("Communities")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button { making = true } label: { Image(systemName: "plus") }.accessibilityLabel("New community") } }
         .sheet(isPresented: $making) { NewCommunity().environmentObject(app) }
     }
@@ -147,7 +147,7 @@ struct LinkGroups: View {
                 Button {
                     app.run { api in let _: API.OK = try await api.post("group", GroupRequest(jid: g.jid, action: "link", parent: community)); await MainActor.run { done(); dismiss() } }
                 } label: { HStack { Avatar(jid: g.jid, size: 40); Text(app.name(g.jid)); Spacer(); Image(systemName: "plus.circle").foregroundStyle(Theme.accent) }.contentShape(Rectangle()) }.buttonStyle(.plain)
-            }.listStyle(.plain).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+            }.listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
         }
     }
 }

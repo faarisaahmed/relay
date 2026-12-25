@@ -169,14 +169,14 @@ struct Avatar: View {
     var body: some View {
         let version = app.chats[jid]?.avatar
         ZStack {
-            if let i = image ?? app.files.cachedAvatar(jid, version: version) { Image(uiImage: i).resizable().scaledToFill() } else {
+            if let n = Style.shared.prefs.touches[jid]?.photo, let i = Style.shared.photo(n) { Image(uiImage: i).resizable().scaledToFill() } else if let i = image ?? app.files.cachedAvatar(jid, version: version) { Image(uiImage: i).resizable().scaledToFill() } else {
                 Theme.color(for: jid).opacity(0.2)
                 if jid.hasSuffix("@g.us") && letters.isEmpty { Image(systemName: "person.2.fill").font(.system(size: size * 0.36)).foregroundStyle(Theme.color(for: jid)) } else {
                     Text(letters).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(Theme.color(for: jid))
                 }
             }
         }
-        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * (["rounded": 0.28, "square": 0.08][Style.shared.look.avatars] ?? 0.5), style: .circular))
+        .frame(width: size, height: size).modifier(Tone(kind: Style.shared.look.tone)).clipShape(Plate(kind: Style.shared.look.avatars))
         .task(id: jid + (version ?? "")) { image = nil; if jid.contains("@") { image = await app.files.avatar(jid, version: version, full: false, app.api) } }
         .accessibilityHidden(true)
     }

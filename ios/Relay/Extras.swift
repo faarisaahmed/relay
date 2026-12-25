@@ -396,7 +396,7 @@ struct ProfileView: View {
     var body: some View {
         Form { Group {
             Section { VStack(spacing: 10) { ZStack { Avatar(jid: app.me, size: 110); if busy { ProgressView() } }; PhotosPicker(selection: $photo, matching: .images) { Text("Change photo") } }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
-            Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name") } footer: { Text("People you message see this if they haven't saved your number.") }
+            Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name").font(.footnote) } footer: { Text("People you message see this if they haven't saved your number.") }
             Section("About") { HStack { TextField("About", text: $about, axis: .vertical); if about != was { Button("Save") { save("about", about); was = about }.buttonStyle(.borderless) } } }
             UsernameSection()
             Section { NavigationLink { MyCode() } label: { Label("My contact code", systemImage: "qrcode") } }

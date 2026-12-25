@@ -86,8 +86,11 @@ struct ShieldView: View {
             ZStack {
                 Theme.canvas.ignoresSafeArea()
                 VStack(spacing: 18) {
-                    Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Theme.accent)
-                    if shield.locked { Button("Unlock") { shield.unlock() }.buttonStyle(.borderedProminent).tint(Theme.accent) }
+                    Glyph(back: 0x0E5C45, far: 0x5CCBA3, near: 0xF6F3EA).scaleEffect(1.25).frame(width: 93, height: 93).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: .black.opacity(0.15), radius: 14, y: 6)
+                    if shield.locked {
+                        VStack(spacing: 5) { Text("Relay is locked").font(.title2.weight(.bold)); Text("Your chats are hidden.").font(.subheadline).foregroundStyle(Theme.faint) }.padding(.top, 8)
+                        Button { shield.unlock() } label: { Label("Unlock", systemImage: "faceid").font(.headline).foregroundStyle(Theme.onAccent).padding(.horizontal, 26).padding(.vertical, 13).background(Theme.accent, in: Capsule()) }.buttonStyle(.plain).padding(.top, 10)
+                    }
                 }
             }
         }

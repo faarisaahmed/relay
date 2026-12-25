@@ -130,14 +130,15 @@ struct Bubble: View {
         .background {
             if !bare {
                 let s = shape(tail: look.shape == "tail" && row.last)
-                if look.outline { s.stroke(Theme.faint.opacity(0.55), lineWidth: 1.6) }
-                s.fill(ink.fill)
+                if look.outline { s.stroke(Theme.faint.opacity(0.5), lineWidth: 1.4) }
+                if look.shade { s.fill(LinearGradient(colors: [ink.fill, ink.shade], startPoint: .top, endPoint: .bottom)).shadow(color: .black.opacity(look.shadow ? 0.13 : 0), radius: look.shadow ? 3 : 0, y: look.shadow ? 1.5 : 0) }
+                else if look.shadow { s.fill(ink.fill).shadow(color: .black.opacity(0.13), radius: 3, y: 1.5) } else { s.fill(ink.fill) }
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func shape(tail: Bool) -> Corners { Corners(big: look.corner, small: look.shape == "joined" ? min(5, look.corner) : look.corner, mine: right, first: row.first, last: row.last, tail: tail) }
+    private func shape(tail: Bool) -> Corners { Corners(big: look.corner, small: look.shape == "joined" ? min(5, look.corner) : look.corner, mine: right, first: row.first, last: row.last, tail: tail, kind: look.shape) }
 
     @ViewBuilder private var content: some View {
         if m.isRevoked {
@@ -184,7 +185,7 @@ struct Bubble: View {
     /// when it doesn't fit. The invisible tail reserves exactly that space.
     private func line(_ t: Text) -> some View {
         (t + Text("\u{2004}\u{00A0}" + Meta.spacer(m)).font(.caption2).foregroundColor(.clear))
-            .font(.system(size: size * look.textScale)).fixedSize(horizontal: false, vertical: true).tint(ink.accent)
+            .font(Theme.words(size * look.textScale)).fixedSize(horizontal: false, vertical: true).tint(ink.accent)
             .overlay(alignment: .bottomTrailing) { Meta(m: m).offset(x: 2, y: 2) }
     }
 }
@@ -250,7 +251,9 @@ struct Corners: Shape {
     let big: CGFloat, small: CGFloat
     let mine: Bool, first: Bool, last: Bool
     var tail = false
+    var kind = ""
     func path(in r: CGRect) -> Path {
+        if kind == "cut" { return Self.cut(r, big, flip: mine) }
         let top = first ? big : small, bottom = last ? big : small
         let tl = mine ? big : top, tr = mine ? top : big, bl = mine ? big : bottom, br = mine ? bottom : big
         let m = min(r.width, r.height) / 2

@@ -92,6 +92,11 @@ enum Preview {
             case "pick": (table()?.delegate as? TableController)?.previewPick()
             case "theme": if let t = Look.presets.first(where: { $0.name == p[1] }) { Style.shared.look = Style.shared.look.applying(t) }
             case "page": app.tab = 0; app.path = []; page(p[1], app)
+            case "feel": if let f = Feel.all.first(where: { $0.look.name == p[1] }) { Style.shared.wear(f); scene?.windows.first?.overrideUserInterfaceStyle = f.mode == "dark" ? .dark : f.mode == "light" ? .light : ProcessInfo.processInfo.environment["RELAY_DARK"] == nil ? .light : .dark }
+            case "font": Style.shared.look.font = p[1]
+            case "float": Style.shared.prefs.menuStyle = "floating"; Style.shared.prefs.menuLabels = p.count < 2; if p.count > 1 { Style.shared.prefs.menu = [0, 5, 4, 6, 2] }
+            case "cards": Style.shared.look.cards = true
+            case "pet": let j = "15550100000@s.whatsapp.net"; app.rename(j, "Mayday"); Style.shared.touch(j) { $0.emoji = "🌻"; $0.color = 1 }
             case "odd": Style.shared.look.groupAvatars = true; Style.shared.look.oneSide = true; Style.shared.look.textScale = 1.2; Style.shared.look.avatars = "rounded"
             default: app.path = []; app.tab = 0
             }
@@ -112,6 +117,12 @@ enum Preview {
         let v: AnyView
         switch n {
         case "look": v = AnyView(LookView())
+        case "feels": v = AnyView(FeelsView())
+        case "font": v = AnyView(FontView())
+        case "menu": v = AnyView(MenuSettings())
+        case "nicks": v = AnyView(NicknamesView())
+        case "nick": v = AnyView(PersonLook(jid: "15550100000@s.whatsapp.net"))
+        case "settings": v = AnyView(SettingsView())
         case "colours": v = AnyView(ColoursView())
         case "wallpaper": v = AnyView(WallpaperEditor(title: "Wallpaper", w: Binding(get: { Style.shared.look.wallpaper }, set: { Style.shared.look.wallpaper = $0 })))
         case "bubbles": v = AnyView(BubblesView())

@@ -36,9 +36,9 @@ struct UpdatesView: View {
                     Button { following = true } label: { Label("Follow a channel", systemImage: "plus") }.listRowBackground(Color.clear)
                 } header: { Text("Channels") }
             }
-            .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.bar).refreshable { await load() }
+            .listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).refreshable { await load() }
         }
-        .navigationTitle("Updates")
+        .header("Updates")
         .toolbar { ToolbarItem(placement: .primaryAction) { if busy { ProgressView() } else { add { Image(systemName: "plus") } } } }
         .task(id: app.statusVersion) { await load() }
         .sheet(isPresented: $following) { FollowChannel().environmentObject(app) }

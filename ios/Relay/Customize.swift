@@ -54,6 +54,7 @@ struct LookView: View {
 
     var body: some View {
         LookPage(title: "Look") {
+            Section { NavigationLink { FeelsView() } label: { Label("Styles: change the whole feel", systemImage: "sparkles") } }
             Section {
                 Picker("Appearance", selection: $style.prefs.mode) { Text("Automatic").tag("auto"); Text("Light").tag("light"); Text("Dark").tag("dark") }.pickerStyle(.segmented)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -61,7 +62,7 @@ struct LookView: View {
                         ForEach(Look.presets, id: \.name) { card($0) }
                     }.padding(.vertical, 6).padding(.horizontal, 2)
                 }
-            } header: { Text("Themes") }
+            } header: { Text("Themes").font(.footnote) }
             if !style.prefs.saved.isEmpty {
                 Section("Your themes") {
                     ForEach(style.prefs.saved, id: \.name) { t in
@@ -74,7 +75,8 @@ struct LookView: View {
             Section("Make it yours") {
                 NavigationLink { ColoursView() } label: { Label("Colors", systemImage: "paintpalette") }
                 NavigationLink { WallpaperEditor(title: "Wallpaper", w: $style.look.wallpaper) } label: { Label("Wallpaper", systemImage: "photo") }
-                NavigationLink { BubblesView() } label: { Label("Bubbles and text", systemImage: "bubble.left.and.bubble.right") }
+                NavigationLink { FontView() } label: { LabeledContent { Text(Fonts.title(style.look.font)) } label: { Label("Font", systemImage: "textformat") } }
+                NavigationLink { BubblesView() } label: { Label("Bubbles", systemImage: "bubble.left.and.bubble.right") }
                 NavigationLink { IconsView() } label: { Label("App icon", systemImage: "app") }
             }
             Section {
@@ -173,7 +175,7 @@ struct WallpaperEditor: View {
         Form { Group {
             Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
-                    ForEach([("plain", "Plain"), ("gradient", "Glow"), ("dots", "Dots"), ("grid", "Grid"), ("waves", "Waves"), ("doodles", "Doodles")], id: \.0) { k, n in
+                    ForEach([("plain", "Plain"), ("gradient", "Glow"), ("dots", "Dots"), ("grid", "Grid"), ("waves", "Waves"), ("doodles", "Doodles"), ("paper", "Paper")], id: \.0) { k, n in
                         Button { w.kind = k; Haptic.pick() } label: { tile(Wallpaper(kind: k, strength: w.strength), n, on: w.kind == k) }.buttonStyle(.plain)
                     }
                 }.padding(.vertical, 4)
@@ -182,6 +184,7 @@ struct WallpaperEditor: View {
             if w.kind == "photo" {
                 Section { LabeledSlider("Blur", $w.blur, 0...30); LabeledSlider("Fade", $w.fade, 0...0.9) }
             } else if w.kind != "plain" { Section { LabeledSlider("Strength", $w.strength, 0...1) } }
+            if clear == nil && w.kind != "photo" && w.kind != "plain" { Section { Toggle("Behind lists and settings too", isOn: Binding(get: { Style.shared.look.spread }, set: { Style.shared.look.spread = $0 })) } }
             if let clear { Section { Button("Use the same wallpaper as other chats") { clear(); dismiss() } } }
         }.listRowBackground(Theme.theirs) }.themed()
         .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { LookPreview(wallpaper: w); Divider() } }
@@ -215,24 +218,25 @@ struct LabeledSlider: View {
 struct BubblesView: View {
     @ObservedObject private var style = Style.shared
     var body: some View {
-        LookPage(title: "Bubbles and text") {
+        LookPage(title: "Bubbles") {
             Section("Text") {
-                Picker("Font", selection: $style.look.font) { Text("System").tag("system"); Text("Rounded").tag("rounded"); Text("Serif").tag("serif"); Text("Mono").tag("mono") }.pickerStyle(.segmented)
-                LabeledSlider("Text size", $style.look.textScale, 0.8...1.5)
                 Picker("Clock", selection: $style.prefs.clock) { Text("Same as iPhone").tag("auto"); Text("12-hour").tag("12"); Text("24-hour").tag("24") }
                 Toggle("Show lone emoji large", isOn: $style.look.bigEmoji)
             }
             Section("Shape") {
-                Picker("Shape", selection: $style.look.shape) { Text("Joined").tag("joined"); Text("Separate").tag("round"); Text("Tail").tag("tail") }.pickerStyle(.segmented)
+                Picker("Shape", selection: $style.look.shape) { Text("Joined").tag("joined"); Text("Separate").tag("round"); Text("With a tail").tag("tail"); Text("Angled").tag("cut") }
                 LabeledSlider("Roundness", $style.look.corner, 0...24)
                 LabeledSlider("Spacing", $style.look.gap, 1...10)
                 LabeledSlider("Width", Binding(get: { 126 - style.look.margin }, set: { style.look.margin = 126 - $0 }), 16...110)
                 Toggle("Outline", isOn: $style.look.outline)
+                Toggle("Soft gradient", isOn: $style.look.shade)
+                Toggle("Shadow", isOn: $style.look.shadow)
             }
             Section("Layout") {
                 Toggle("Keep all messages on the left", isOn: $style.look.oneSide)
                 Toggle("Show photos beside group messages", isOn: $style.look.groupAvatars)
                 Picker("Profile photo shape", selection: $style.look.avatars) { Text("Circle").tag("circle"); Text("Rounded").tag("rounded"); Text("Square").tag("square") }
+                Picker("Profile photo color", selection: $style.look.tone) { Text("Normal").tag(""); Text("Old photo").tag("sepia"); Text("Black and white").tag("gray") }
             }
         }
     }
@@ -252,25 +256,17 @@ struct IconsView: View {
                 ForEach(Self.icons, id: \.title) { i in
                     Button { set(i.name) } label: {
                         VStack(spacing: 7) {
-                            glyph(i.back, i.far, i.near).frame(width: 74, height: 74).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                            Glyph(back: i.back, far: i.far, near: i.near).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(now == i.name ? Theme.accent : Theme.chip, lineWidth: now == i.name ? 3 : 1))
                             Text(i.title).font(.footnote.weight(now == i.name ? .semibold : .regular))
                         }
                     }.buttonStyle(.plain).accessibilityAddTraits(now == i.name ? .isSelected : [])
                 }
             }.padding(24)
-        }.background(Theme.canvas).navigationTitle("App icon").navigationBarTitleDisplayMode(.inline)
+        }.background(Backdrop(Theme.canvas)).navigationTitle("App icon").navigationBarTitleDisplayMode(.inline)
     }
     private func set(_ n: String?) {
         UIApplication.shared.setAlternateIconName(n) { e in DispatchQueue.main.async { if let e { app.toast = e.localizedDescription } else { now = n } } }
-    }
-    private func glyph(_ b: UInt32, _ f: UInt32, _ n: UInt32) -> some View {
-        ZStack {
-            Color(hex: b)
-            Image(systemName: "bubble.left.fill").font(.system(size: 31)).foregroundStyle(Color(hex: f)).offset(x: -9, y: -8)
-            Image(systemName: "bubble.right.fill").font(.system(size: 38)).foregroundStyle(Color(hex: b)).offset(x: 8, y: 9)
-            Image(systemName: "bubble.right.fill").font(.system(size: 32)).foregroundStyle(Color(hex: n)).offset(x: 8, y: 9)
-        }
     }
 }
 
@@ -289,14 +285,17 @@ struct ListSettings: View {
             Section("Layout") {
                 LabeledSlider("Photo size", $style.look.listAvatar, 32...64)
                 Picker("Message preview", selection: $style.look.listLines) { Text("None").tag(0); Text("1 line").tag(1); Text("2 lines").tag(2) }
-                Toggle("Lines between chats", isOn: $style.look.dividers)
+                Picker("Chats as", selection: $style.look.cards) { Text("List").tag(false); Text("Cards").tag(true) }.pickerStyle(.segmented)
+                if !style.look.cards { Toggle("Lines between chats", isOn: $style.look.dividers) }
+                Toggle("Always show search", isOn: $style.prefs.searchBar)
+                Toggle("Extra large page titles", isOn: $style.look.bigTitles)
                 Toggle("Show Archived at the top", isOn: $style.prefs.archivedRow)
             }
             Section {
                 ForEach(["Unread", "Groups", "People"], id: \.self) { f in
                     Toggle(f, isOn: Binding(get: { style.prefs.filters.contains(f) }, set: { on in style.prefs.filters = ["All", "Unread", "Groups", "People"].filter { $0 == f ? on : style.prefs.filters.contains($0) } }))
                 }
-            } header: { Text("Filters") }
+            } header: { Text("Filters").font(.footnote) }
             Section {
                 ForEach($style.prefs.folders) { $f in NavigationLink { FolderView(folder: $f) } label: { LabeledContent(f.name, value: "\(f.chats.count)") } }
                     .onDelete { style.prefs.folders.remove(atOffsets: $0) }.onMove { style.prefs.folders.move(fromOffsets: $0, toOffset: $1) }
@@ -357,7 +356,7 @@ struct ChattingSettings: View {
         Form { Group {
             Section {
                 HStack { ForEach(style.prefs.quick.indices, id: \.self) { i in Button { slot = Slot(id: i) } label: { Text(style.prefs.quick[i]).font(.system(size: 30)).frame(maxWidth: .infinity) }.buttonStyle(.plain).accessibilityHint("Change this reaction") } }
-            } header: { Text("Quick reactions") } footer: { Text("Tap one to change it.") }
+            } header: { Text("Quick reactions").font(.footnote) } footer: { Text("Tap one to change it.") }
             Section("Gestures") {
                 Picker("Double-tap a message", selection: Binding(get: { ["", "reply"].contains(style.prefs.doubleTap) ? style.prefs.doubleTap : "emoji" }, set: { style.prefs.doubleTap = $0 == "emoji" ? "❤️" : $0 })) {
                     Text("React").tag("emoji"); Text("Reply").tag("reply"); Text("Nothing").tag("")
@@ -375,14 +374,8 @@ struct ChattingSettings: View {
             Section {
                 Picker("Photos and videos you send", selection: $style.prefs.photos) { Text("Smaller").tag("small"); Text("Good").tag("good"); Text("Best").tag("best") }
                 Picker("Load photos by themselves", selection: $style.prefs.loading) { Text("Always").tag("always"); Text("On Wi-Fi").tag("wifi"); Text("When tapped").tag("tap") }
-            } header: { Text("Quality and data") } footer: { Text("Best sends photos up to 4096 pixels and video in 1080p.") }
+            } header: { Text("Quality and data").font(.footnote) } footer: { Text("Best sends photos up to 4096 pixels and video in 1080p.") }
             Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
-            Section("Tabs") {
-                Toggle("Show Updates", isOn: $style.prefs.statusTab)
-                Toggle("Show Calls", isOn: $style.prefs.callsTab)
-                Toggle("Show Communities", isOn: $style.prefs.communityTab)
-                Picker("Open the app on", selection: $style.prefs.startTab) { Text("Chats").tag(0); if style.prefs.statusTab { Text("Updates").tag(1) }; if style.prefs.callsTab { Text("Calls").tag(4) }; if style.prefs.communityTab { Text("Communities").tag(3) } }
-            }
         }.listRowBackground(Theme.theirs) }.themed()
         .navigationTitle("Chatting").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
         .sheet(item: $slot) { s in EmojiPicker(title: "Choose") { e in if s.id < 0 { style.prefs.doubleTap = e } else { style.prefs.quick[s.id] = e } } }

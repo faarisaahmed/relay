@@ -29,7 +29,7 @@ enum Theme {
 
     /// Colours that stay readable inside a bubble, whatever colour it is.
     struct Ink {
-        var fill: Color
+        var fill: Color, shade: Color // the second colour of a shaded bubble
         var dark: Bool          // is the bubble itself dark?
         var text: Color?
         var accent: Color, onAccent: Color, read: Color, faint: Color
@@ -40,7 +40,12 @@ enum Theme {
     static func use(_ l: Look) {
         func pair(_ f: (Palette) -> UInt32) -> Color { Color(light: f(l.light), dark: f(l.dark)) }
         accent = pair(\.accent); canvas = pair(\.canvas); mine = pair(\.mine); theirs = pair(\.theirs); bar = pair(\.bar)
-        design = ["rounded": .rounded, "serif": .serif, "mono": .monospaced][l.font] ?? .default
+        family = Fonts.family(l.font)
+        plain = Fonts.designs[l.font] ?? .default
+        everywhere = l.fontPlace != "chat"
+        weight = ["medium": .medium, "semibold": .semibold][l.weight] ?? .regular
+        gray = l.tone == "gray"
+        bars()
         onAccent = pair { on($0.accent) }
         chip = pair { isDark($0.canvas) ? mix($0.canvas, 0xFFFFFF, 0.11) : mix($0.canvas, 0x000000, 0.06) }
         inks = [l.light, l.dark].flatMap { p in
@@ -51,7 +56,7 @@ enum Theme {
                 let read: UInt32 = dark ? 0x58B6F5 : 0x1C8ADB
                 let soft: UInt32 = dark ? 0x93A09A : 0x5F6763
                 let faint = text == nil && contrast(soft, fill) >= 4 ? soft : mix(fill, plain, 0.75)
-                return Ink(fill: Color(hex: fill), dark: dark, text: text.map { Color(hex: $0) }, accent: Color(hex: a), onAccent: Color(hex: on(a)), read: Color(hex: contrast(read, fill) >= 2.2 ? read : plain), faint: Color(hex: faint))
+                return Ink(fill: Color(hex: fill), shade: Color(hex: mix(fill, isDark(plain) ? 0xFFFFFF : 0x000000, isDark(plain) ? 0.5 : 0.24)), dark: dark, text: text.map { Color(hex: $0) }, accent: Color(hex: a), onAccent: Color(hex: on(a)), read: Color(hex: contrast(read, fill) >= 2.2 ? read : plain), faint: Color(hex: faint))
             }
         }
     }
@@ -72,17 +77,59 @@ enum Theme {
         return out
     }
 
-    private(set) static var design = Font.Design.default
+    private(set) static var weight = Font.Weight.regular
+    private static var family: String?, everywhere = true, gray = false
+    private static var plain = Font.Design.default
+    /// Nil for a named font: even the default design would put Apple's font back.
+    static var design: Font.Design? { family == nil ? plain : nil }
+    static var menus: Font.Design? { !everywhere ? .default : design }
+    /// For text that asks for no style of its own. Apple's lists choose best when left alone.
+    static var base: Font? { everywhere && family != nil ? .body : nil }
 
-    private static let people: [Color] = [
+    static func font(_ s: Font.TextStyle) -> Font {
+        guard everywhere, let family else { return .system(s, design: everywhere ? plain : .default) }
+        let f = Font.custom(family, size: Fonts.sizes.first { $0.0 == s }?.1 ?? 17, relativeTo: s)
+        return s == .headline ? f.weight(.semibold) : f
+    }
+    /// For the words in a bubble, already scaled for the reader.
+    static func words(_ size: CGFloat) -> Font { let f: Font = family.map { Font.custom($0, fixedSize: size) } ?? Font.system(size: size, design: plain); return weight == .regular ? f : f.weight(weight) }
+
+    /// Titles and buttons in Apple's own bars.
+    static func bars(live: Bool = false) {
+        func face(_ size: CGFloat, _ w: UIFont.Weight) -> UIFont {
+            let usual = UIFont.systemFont(ofSize: size, weight: w)
+            guard everywhere else { return usual }
+            if let family { let traits: [UIFontDescriptor.TraitKey: Any] = [.weight: w]; return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family, .traits: traits]), size: size) }
+            let d: UIFontDescriptor.SystemDesign = plain == .rounded ? .rounded : plain == .serif ? .serif : plain == .monospaced ? .monospaced : .default
+            return usual.fontDescriptor.withDesign(d).map { UIFont(descriptor: $0, size: size) } ?? usual
+        }
+        let title: [NSAttributedString.Key: Any] = [.font: face(17, .semibold)], large: [NSAttributedString.Key: Any] = [.font: face(33, .bold)]
+        if live { // bars already on screen keep their old look unless told
+            func all(_ v: UIView) -> [UINavigationBar] { (v as? UINavigationBar).map { [$0] } ?? v.subviews.flatMap(all) }
+            for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) { for b in all(w) {
+                for a in [b.standardAppearance, b.compactAppearance, b.scrollEdgeAppearance].compactMap({ $0 }) { a.titleTextAttributes = title; a.largeTitleTextAttributes = large }
+                b.titleTextAttributes = title; b.largeTitleTextAttributes = large
+            } }
+        }
+        let b = UINavigationBar.appearance(), i = UIBarButtonItem.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
+        b.titleTextAttributes = title; b.largeTitleTextAttributes = large
+        for s: UIControl.State in [.normal, .highlighted, .disabled] { i.setTitleTextAttributes([.font: face(17, .regular)], for: s); UITabBarItem.appearance().setTitleTextAttributes([.font: face(10, .medium)], for: s) }
+    }
+
+    static var tints: [String: Int] = [:] // colours you picked for people
+    static let people: [Color] = [
         Color(light: 0xB2452F, dark: 0xF0937F), Color(light: 0x8A5A00, dark: 0xE3B457), Color(light: 0x2E7D32, dark: 0x83CF87),
         Color(light: 0x00707A, dark: 0x5CC8D3), Color(light: 0x2962B8, dark: 0x8DB4F5), Color(light: 0x6A48B8, dark: 0xB9A2F2),
         Color(light: 0xA8327A, dark: 0xEE93C8), Color(light: 0x5B6B00, dark: 0xBFD062),
+        // Only ever picked by hand; the first eight are given out.
+        Color(light: 0xC0204A, dark: 0xFF8AA5), Color(light: 0x1F5F8B, dark: 0x79C3F2), Color(light: 0x7A5238, dark: 0xD9B08F), Color(light: 0x4A5560, dark: 0xB4C0CC),
     ]
 
     /// A steady colour per person, the same on every launch.
     static func color(for jid: String) -> Color {
-        people[Int(jid.utf8.reduce(UInt32(5381)) { $0 &* 33 &+ UInt32($1) } % UInt32(people.count))]
+        if tints[jid] == nil && gray { return faint }
+        if let t = tints[jid], people.indices.contains(t) { return people[t] }
+        return people[Int(jid.utf8.reduce(UInt32(5381)) { $0 &* 33 &+ UInt32($1) } % 8)]
     }
 }
 
@@ -227,5 +274,5 @@ enum Formatter {
 
 extension View {
     /// Gives a settings page the theme's background.
-    func themed() -> some View { scrollContentBackground(.hidden).background(Theme.canvas.ignoresSafeArea()) }
+    func themed() -> some View { scrollContentBackground(.hidden).background(Backdrop(Theme.canvas)) }
 }

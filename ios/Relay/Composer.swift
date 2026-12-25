@@ -122,7 +122,7 @@ struct Composer: View {
                 TextField(chat.jid.isThread ? "Reply" : "Message", text: $text, axis: .vertical).lineLimit(1...7).focused(focus).padding(.leading, 13).padding(.vertical, 8)
                 if Style.shared.prefs.stickerButton && !chat.jid.isThread { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
             }
-            .background(Theme.theirs, in: RoundedRectangle(cornerRadius: 19)).overlay(RoundedRectangle(cornerRadius: 19).stroke(Theme.chip))
+            .background(Theme.theirs, in: Pill(look: Style.shared.look, most: 19)).overlay(Pill(look: Style.shared.look, most: 19).stroke(Theme.chip))
             if busy { ProgressView().frame(width: 40, height: 38) } else if trimmed.isEmpty && chat.editing == nil && !chat.jid.isThread {
                 if Style.shared.prefs.cameraButton { Button { sheet = .camera } label: { Image(systemName: "camera").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Camera") }
                 Button { record() } label: { Image(systemName: "mic").font(.title3).frame(width: 38, height: 38) }.accessibilityLabel("Record voice message")

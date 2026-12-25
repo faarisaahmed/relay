@@ -134,14 +134,14 @@ struct BroadcastPage: View {
                 Section {
                     ForEach(b.people, id: \.self) { j in HStack { Avatar(jid: j, size: 34); Text(app.name(j)) } }.onDelete { b.people.remove(atOffsets: $0) }
                     Button(b.people.isEmpty ? "Add people" : "Change people") { picked = b.people; picking = true }
-                } header: { Text("\(b.people.count) people") } footer: { Text("Only add people who expect to hear from you. Accounts that message many strangers get restricted.") }.listRowBackground(Theme.theirs)
+                } header: { Text("\(b.people.count) people").font(.footnote) } footer: { Text("Only add people who expect to hear from you. Accounts that message many strangers get restricted.") }.listRowBackground(Theme.theirs)
                 if !b.sent.isEmpty { Section("Sent") { ForEach(b.sent.reversed()) { s in VStack(alignment: .leading, spacing: 3) { Text(s.text); Text("\(Clock.full(s.at)) · \(s.count) people").font(.caption).foregroundStyle(Theme.faint) } } }.listRowBackground(Theme.theirs) }
             }.themed()
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Message everyone on this list", text: $text, axis: .vertical).lineLimit(1...6).padding(.horizontal, 13).padding(.vertical, 8).background(Theme.theirs, in: RoundedRectangle(cornerRadius: 19))
                 Button { asking = true } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }.disabled(b.people.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("Send")
             }.padding(8).background(Theme.bar)
-        }.tint(Theme.accent).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar)
+        }.tint(Theme.accent).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline).hidesMenu()
             .confirmationDialog("Send this to \(b.people.count) people?", isPresented: $asking, titleVisibility: .visible) { Button("Send") { app.broadcast(text.trimmingCharacters(in: .whitespacesAndNewlines), to: b); text = "" } }
             .sheet(isPresented: $picking) { NavigationStack { PeoplePicker(picked: $picked, limit: Self.most, hide: [app.me]).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } }; ToolbarItem(placement: .confirmationAction) { Button("Done") { b.people = picked; picking = false } } } }.environmentObject(app) }
     }
@@ -213,7 +213,7 @@ struct UsernameSection: View {
                 if busy { ProgressView() } else if now != nil && text != now?.name { Button(text.isEmpty ? "Remove" : "Save") { save(text) }.buttonStyle(.borderless) }
             }
             if !others.isEmpty { ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(others, id: \.self) { o in Button("@" + o) { text = o; save(o) }.buttonStyle(.bordered).controlSize(.small) } } } }
-        } header: { Text("Username") } footer: { Text(note ?? (now?.reserved ?? false ? "Held for you. It isn't in use until WhatsApp opens usernames where you are." : "People can find you by it without your number.")) }
+        } header: { Text("Username").font(.footnote) } footer: { Text(note ?? (now?.reserved ?? false ? "Held for you. It isn't in use until WhatsApp opens usernames where you are." : "People can find you by it without your number.")) }
             .task { do { let u: Username? = try await app.api?.get("username"); now = u; text = u?.name ?? "" } catch { note = error.localizedDescription } }
     }
     private func save(_ s: String) {

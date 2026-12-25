@@ -11,7 +11,7 @@ struct RelayApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Root().environmentObject(app).tint(Theme.accent).fontDesign(Theme.design)
+            Root().environmentObject(app).tint(Theme.accent).font(Theme.base).fontDesign(Theme.menus)
                 .onAppear { shield.start(); if UIApplication.shared.applicationState != .background { app.start() } } // a system prompt can keep it "inactive" for as long as it's up
                 .preferredColorScheme(["light": .light, "dark": .dark][style.prefs.mode])
                 #if PREVIEW
@@ -44,25 +44,70 @@ struct RelayApp: App {
 
 struct Root: View {
     @EnvironmentObject var app: AppModel
+    @ObservedObject private var style = Style.shared
+    @ObservedObject private var cover = MenuCover.shared
+    @State private var round = 0 // a new number takes Settings back to its first page
+    private var floating: Bool { style.prefs.menuStyle == "floating" }
+    private var routes: [Int: [Route]] { [0: app.path, 1: app.updates, 3: app.places, 4: app.recents, 5: app.extra[5] ?? [], 6: app.extra[6] ?? []] }
+    private var chatting: Bool { covered(app.tab) }
+    private func covered(_ t: Int) -> Bool { if case .chat = routes[t]?.last { return true }; return t == app.tab && !cover.up.isEmpty }
     var body: some View {
         if !app.paired { PairView() } else {
             VStack(spacing: 0) {
-            CallBar()
-            TabView(selection: $app.tab) {
-                Group {
-                NavigationStack(path: $app.path) {
-                    Group { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
-                        .navigationDestination(for: Route.self) { Page(route: $0) }
+                CallBar()
+                // Apple's bar always does the layout. For the floating menu it's empty and see-through, with ours on top.
+                TabView(selection: $app.tab) {
+                    ForEach(style.prefs.tabs, id: \.self) { t in
+                        page(t)
+                            .toolbar(covered(t) ? .hidden : .automatic, for: .tabBar) // said here too, or changing the style brings it back inside an open chat
+                            .toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(floating ? .hidden : .visible, for: .tabBar)
+                            .tabItem { if floating { Text("") } else { Image(systemName: style.prefs.icon(t)).accessibilityLabel(style.prefs.label(t)); if style.prefs.menuLabels { Text(style.prefs.label(t)) } } }.tag(t).badge(floating ? 0 : app.badge(t))
+                    }
                 }
-                .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0).badge(app.list.filter { $0.hasUnread && !$0.isMuted }.count)
-                if Style.shared.prefs.statusTab { NavigationStack(path: $app.updates) { UpdatesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Updates", systemImage: "circle.dashed") }.tag(1) }
-                if Style.shared.prefs.callsTab { NavigationStack(path: $app.recents) { CallsView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Calls", systemImage: "phone") }.tag(4) }
-                if Style.shared.prefs.communityTab { NavigationStack(path: $app.places) { CommunitiesView().navigationDestination(for: Route.self) { Page(route: $0) } }.tabItem { Label("Communities", systemImage: "person.3") }.tag(3).badge(app.communities.flatMap { app.groups(in: $0.jid) }.filter { $0.isNews && $0.hasUnread && !$0.isMuted }.count) }
-                NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
-                }.toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
+                .overlay(alignment: .bottom) { if floating && !chatting { FloatingMenu(again: again).ignoresSafeArea(edges: .bottom).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+                .ignoresSafeArea(.keyboard, edges: floating && !chatting ? .bottom : [])
+                .animation(.easeOut(duration: 0.22), value: chatting)
             }
-            }
+            .onChange(of: style.prefs.tabs) { if !$0.contains(app.tab) { app.tab = 0 } }
         }
+    }
+
+    @ViewBuilder private func page(_ t: Int) -> some View {
+        switch t {
+        case 0: stack($app.path) { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
+        case 1: stack($app.updates) { UpdatesView() }
+        case 4: stack($app.recents) { CallsView() }
+        case 3: stack($app.places) { CommunitiesView() }
+        case 5: stack(extra(5)) { CatchUpView().header("Catch up") }
+        case 6: stack(extra(6)) { Starred().header("Starred") }
+        default: NavigationStack { SettingsView() }.id(round)
+        }
+    }
+    private func extra(_ t: Int) -> Binding<[Route]> { Binding(get: { app.extra[t] ?? [] }, set: { app.extra[t] = $0 }) }
+    private func stack<V: View>(_ p: Binding<[Route]>, @ViewBuilder _ v: () -> V) -> some View { NavigationStack(path: p) { Group(content: v).navigationDestination(for: Route.self) { Page(route: $0) } } }
+
+    /// Tapping the page you're on goes back to its start, as Apple's bar does.
+    private func again(_ t: Int) {
+        let deep = routes[t]?.isEmpty == false
+        switch t {
+        case 0: app.path = []
+        case 1: app.updates = []
+        case 3: app.places = []
+        case 4: app.recents = []
+        case 2: round += 1
+        default: app.extra[t] = []
+        }
+        if !deep && t != 2 { Self.top() }
+    }
+    private static func top() {
+        func find(_ v: UIView) -> UIScrollView? {
+            guard !v.isHidden, v.window != nil, v.alpha > 0 else { return nil }
+            if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height, s.bounds.height > 300 { return s }
+            for x in v.subviews.reversed() { if let s = find(x) { return s } }
+            return nil
+        }
+        guard let w = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first(where: \.isKeyWindow), let s = find(w) else { return }
+        s.setContentOffset(CGPoint(x: 0, y: -s.adjustedContentInset.top), animated: true)
     }
 }
 
@@ -88,6 +133,7 @@ struct Page: View {
         case .locked: LockedChats()
         case .calls: CallsView()
         case .broadcasts: BroadcastsView()
+        case .look(let j): PersonLook(jid: j)
         }
     }
 }

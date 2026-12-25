@@ -54,9 +54,13 @@ And some things of its own:
 
 ## Make it yours
 
-Settings > Customize in the app:
+In the app, under Settings:
 
-- **Look:** 11 themes, your own colors for light and dark, wallpapers (patterns or a photo), fonts, text size, bubble shape and spacing, 8 app icons. Save themes and share them as a code.
+- **Styles:** seven complete looks that set the colors, font, shapes and menu together: Relay, Minimalist, Futuristic, Paper and ink, Editorial, Soft and Mono. One tap undoes it.
+- **Font:** iPhone fonts for the whole app or only for chats, with text size and thickness.
+- **Bottom menu:** choose the pages, their order, icons and names, and a normal or floating menu.
+- **Nicknames:** your own name, emoji, color or photo for anyone. Only you see them.
+- **Look:** ready-made themes, your own colors for light and dark, wallpapers (patterns or a photo), bubble shape and spacing, 8 app icons. Save themes and share them as a code.
 - **Chat list:** photo size, previews, filters, your own lists of chats, swipe actions.
 - **Chatting and gestures:** quick reactions, double-tap, return key, buttons, tabs.
 - **Privacy:** Face ID, read receipts, typing and online status.

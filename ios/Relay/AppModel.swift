@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
     @Published var joining: String? // a call link someone sent
     var speakIn: String? // start recording when this chat opens
     @Published var recents: [Route] = [] // the Calls tab
+    @Published var extra: [Int: [Route]] = [:] // Catch up and Starred, when they have tabs
     @Published var shared: ChatView.Doc? // a file opened from another app
     var carry: Message? // quoted when the next chat opens, for private replies
     var jumpTo: String? // message to show when the next chat opens
@@ -71,7 +72,7 @@ final class AppModel: ObservableObject {
         (seq, epoch) = (s.seq, s.epoch)
         rebuild()
         let first = Style.shared.prefs
-        tab = first.startTab == 1 && !first.statusTab || first.startTab == 3 && !first.communityTab || first.startTab == 4 && !first.callsTab ? 0 : first.startTab
+        tab = first.firstTab
         try? FileManager.default.removeItem(at: Files.once) // view-once media never outlives the app
         if let p = Pairing.load() { api = API(p); paired = true }
     }
@@ -106,7 +107,7 @@ final class AppModel: ObservableObject {
         files.clear()
         Style.shared.forgetChats()
         Drafts.clear()
-        chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; updates = []; places = []; uploads = [:]
+        chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; updates = []; places = []; recents = []; extra = [:]; uploads = [:]
         UserDefaults.standard.removeObject(forKey: "state")
         rebuild()
     }
@@ -274,7 +275,12 @@ final class AppModel: ObservableObject {
 
     func name(_ jid: String) -> String {
         if jid == me, !jid.isEmpty { return "You" }
-        if let n = Style.shared.prefs.nicknames[jid] { return n }
+        let n = Style.shared.prefs.nicknames[jid] ?? usual(jid)
+        return Style.shared.prefs.touches[jid]?.emoji.map { n + " " + $0 } ?? n
+    }
+
+    /// Without your own nickname or emoji.
+    func usual(_ jid: String) -> String {
         if let c = contacts[jid] {
             if let n = c.name, !n.isEmpty { return n }
             if let p = c.push, !p.isEmpty { return "~" + p }
@@ -287,7 +293,8 @@ final class AppModel: ObservableObject {
 
     /// A name only this phone uses. Empty goes back to the usual one.
     func rename(_ jid: String, _ name: String) {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard Style.shared.prefs.nicknames[jid] != (n.isEmpty ? nil : n) else { return }
         Style.shared.prefs.nicknames[jid] = n.isEmpty ? nil : n
         namesVersion += 1
     }
@@ -579,7 +586,7 @@ final class AppModel: ObservableObject {
 
     func show(chat: String, message: String? = nil) {
         jumpTo = message
-        if chats[chat]?.isChannel ?? false { tab = 1; updates = [.chat(chat)]; return }
+        if chats[chat]?.isChannel ?? false, Style.shared.prefs.tabs.contains(1) { tab = 1; updates = [.chat(chat)]; return }
         tab = 0
         path = [.chat(chat)]
     }
@@ -610,7 +617,7 @@ func describe(kind: String, text: String, file: String?, revoked: Bool) -> Strin
 
 extension AppModel {
     /// Opens a page on whichever tab is showing.
-    func push(_ r: Route) { if tab == 1 { updates.append(r) } else if tab == 3 { places.append(r) } else if tab == 4 { recents.append(r) } else { if tab != 0 { tab = 0 }; path.append(r) } }
+    func push(_ r: Route) { if tab == 1 { updates.append(r) } else if tab == 3 { places.append(r) } else if tab == 4 { recents.append(r) } else if tab > 4 { extra[tab, default: []].append(r) } else { if tab != 0 { tab = 0 }; path.append(r) } }
 
     /// Sends prepared photos and videos, the caption on the first.
     func send(_ drafts: [Draft], caption: String, to chat: String) {
@@ -625,7 +632,7 @@ extension AppModel {
     }
 }
 
-enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup, locked, calls, broadcasts }
+enum Route: Hashable { case chat(String), info(String), archived, starred, gallery(String), community(String), catchup, locked, calls, broadcasts, look(String) }
 
 /// Resumes a continuation exactly once.
 final class Once<T> {

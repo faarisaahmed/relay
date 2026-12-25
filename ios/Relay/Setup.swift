@@ -117,10 +117,14 @@ struct SettingsView: View {
         Form { Group {
             Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { Avatar(jid: app.me, size: 58); VStack(alignment: .leading) { Text(app.state?.name ?? "WhatsApp").font(.title3.weight(.semibold)); Text(app.me.isEmpty ? "Not linked" : AppModel.phone(String(app.me.prefix { $0 != "@" }))).foregroundStyle(Theme.faint) } } }.disabled(app.me.isEmpty) }
             Section("Customize") {
-                NavigationLink { LookView() } label: { Label("Look", systemImage: "paintbrush") }
-                NavigationLink { ListSettings() } label: { Label("Chat list", systemImage: "list.bullet") }
-                NavigationLink { ChattingSettings() } label: { Label("Chatting and gestures", systemImage: "hand.tap") }
-                NavigationLink { PrivacySettings() } label: { Label("Privacy", systemImage: "lock") }
+                NavigationLink { FeelsView() } label: { LabeledContent { Text(Style.shared.look.name) } label: { Label("Styles", systemImage: "sparkles").tile() } }
+                NavigationLink { LookView() } label: { Label("Look and themes", systemImage: "paintbrush").tile() }
+                NavigationLink { FontView() } label: { LabeledContent { Text(Fonts.title(Style.shared.look.font)) } label: { Label("Font", systemImage: "textformat").tile() } }
+                NavigationLink { MenuSettings() } label: { Label("Bottom menu", systemImage: "dock.rectangle").tile() }
+                NavigationLink { NicknamesView() } label: { Label("Nicknames", systemImage: "person.text.rectangle").tile() }
+                NavigationLink { ListSettings() } label: { Label("Chat list", systemImage: "list.bullet").tile() }
+                NavigationLink { ChattingSettings() } label: { Label("Chatting and gestures", systemImage: "hand.tap").tile() }
+                NavigationLink { PrivacySettings() } label: { Label("Privacy", systemImage: "lock").tile() }
             }
             Section("Connection") {
                 NavigationLink { MacView() } label: { LabeledContent("Your Mac", value: app.connection == .online ? "Connected" : app.connection == .connecting ? "Connecting…" : "Can't reach it") }
@@ -142,7 +146,7 @@ struct SettingsView: View {
                 if app.isLinked && app.state?.demo != true { Button("Unlink WhatsApp", role: .destructive) { ask = "link" } }
             } footer: { Text("Relay \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Bridge \(app.state?.version ?? "–")") }
         }.listRowBackground(Theme.theirs) }.themed()
-        .navigationTitle("Settings").onAppear { size = app.files.size() }
+        .header(Style.shared.prefs.label(2)).onAppear { size = app.files.size() }
         .confirmationDialog("", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), presenting: ask) { a in
             if a == "pair" { Button("Disconnect", role: .destructive) { app.unpair() } } else { Button("Unlink WhatsApp", role: .destructive) { app.run { try await $0.act("unlink", [:]) } } }
         } message: { a in Text(a == "pair" ? "This removes your chats from this phone. They stay on the Mac." : "This signs the Mac out of WhatsApp and erases its copy of your chats.") }

@@ -272,6 +272,37 @@ struct Flow {
         } }
         check("checked colours of \(Look.presets.count) themes", true)
 
+        for f in Feel.all { for (dark, p) in [(false, f.look.light), (true, f.look.dark)] {
+            for fill in [p.mine, p.theirs] where Theme.contrast(fill, Theme.isDark(fill) ? 0xFFFFFF : 0x111111) < 4.5 { check("\(f.id) \(dark ? "dark" : "light") text is readable", false) }
+            if Theme.contrast(p.accent, p.bar) < 3 || Theme.contrast(p.accent, p.canvas) < 3 { check("\(f.id) \(dark ? "dark" : "light") accent shows", false) }
+            if Theme.isDark(p.bar) != dark || Theme.isDark(p.canvas) != dark || Theme.isDark(p.theirs) != dark { check("\(f.id) backgrounds match the mode", false) }
+        } }
+        check("checked colours of \(Feel.all.count) styles", Set(Feel.all.map(\.id)).count == Feel.all.count)
+        check("every listed font is on the iPhone", Fonts.groups.flatMap(\.list).allSatisfy { Fonts.designs[$0.id] != nil || Fonts.family($0.id) != nil }, Fonts.groups.flatMap(\.list).filter { Fonts.designs[$0.id] == nil && Fonts.family($0.id) == nil }.map(\.id).joined(separator: ", "))
+        check("a missing font falls back", Fonts.family("No Such Font") == nil)
+        style.look = l; style.look.textScale = 1.2; style.prefs.menuLabels = true
+        let mine = style.look, how = style.prefs.mode
+        style.wear(Feel.all[1]); style.wear(Feel.all[2])
+        check("a style changes the look but not your text size", style.look.font == Feel.all[2].look.font && style.look.textScale == 1.2 && style.prefs.mode == Feel.all[2].mode && style.prefs.menuStyle == Feel.all[2].menu)
+        style.undress()
+        check("undo goes back past every style tried", style.look == mine && style.prefs.mode == how && style.prefs.before == nil)
+        check("the menu always works", Tab.clean([]) == [0, 2] && Tab.clean([2, 9, 4, 4, 0]) == [2, 4, 0] && Tab.clean([1, 4, 3, 5, 6]) == [0, 1, 4, 3, 2])
+        var early = Prefs(); early.callsTab = false
+        check("menu choices from before still count", early.tabs == [0, 1, 3, 2] && Prefs().tabs == [0, 1, 4, 3, 2])
+        style.prefs.menu = [0, 4, 2]; app.show(chat: "120363300000000001@newsletter")
+        check("channels open without an Updates tab", app.tab == 0 && app.path.count == 1)
+        app.path = []; style.prefs.menu = []
+        style.touch(jid) { $0.emoji = "🌻"; $0.color = 2 }
+        check("emoji beside a name", app.name(jid) == "Maya Okafor 🌻" && app.usual(jid) == "Maya Okafor" && Theme.color(for: jid) == Theme.people[2])
+        style.touch(jid) { $0 = Touch() }
+        check("and gone again", style.prefs.touches.isEmpty && app.name(jid) == "Maya Okafor")
+        if let n = await style.add(photo: UIGraphicsImageRenderer(size: CGSize(width: 900, height: 900)).image { c in UIColor.systemTeal.setFill(); c.fill(CGRect(x: 0, y: 0, width: 900, height: 900)) }.pngData()!, side: 720) {
+            style.touch(jid) { $0.photo = n }; style.prune()
+            let kept = style.photo(n) != nil && FileManager.default.fileExists(atPath: style.folder.appendingPathComponent(n).path)
+            style.touch(jid) { $0.photo = nil }; style.prune()
+            check("your photo of someone is kept, then deleted", kept && !FileManager.default.fileExists(atPath: style.folder.appendingPathComponent(n).path))
+        } else { check("your photo of someone", false) }
+
         style.prefs.hideRead = true
         app.send(SendRequest(chat: jid, text: "ping")) // the demo answers, which makes the chat unread
         check("unread arrives", await until { app.chats[jid]?.hasUnread ?? false })
