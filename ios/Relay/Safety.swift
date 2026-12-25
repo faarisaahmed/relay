@@ -140,6 +140,7 @@ struct SecretsView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject private var reveal = Reveal.shared
     @State private var list: [Message]?
+    @State private var failed: String?
     @State private var all = false
     @State private var busy = false
     var body: some View {
@@ -151,7 +152,7 @@ struct SecretsView: View {
             }
         }
         .themed().tint(Theme.accent)
-        .overlay { if list == nil || busy { ProgressView() } else if list?.isEmpty == true { VStack(spacing: 10) { Image(systemName: "checkmark.shield").font(.system(size: 44)).foregroundStyle(Theme.accent); Text("Nothing found").foregroundStyle(Theme.faint) } } }
+        .overlay { if let failed, list == nil { VStack(spacing: 10) { Image(systemName: "exclamationmark.shield").font(.system(size: 44)).foregroundStyle(.orange); Text("Couldn't check your chats").font(.headline); Text(failed).font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center); Button("Try again") { Task { await load() } } }.padding(.horizontal, 40) } else if list == nil || busy { ProgressView() } else if list?.isEmpty == true { VStack(spacing: 10) { Image(systemName: "checkmark.shield").font(.system(size: 44)).foregroundStyle(Theme.accent); Text("Nothing found").foregroundStyle(Theme.faint) } } }
         .navigationTitle("Passwords in chats").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Delete all of these for you? You can't undo this.", isPresented: $all, titleVisibility: .visible) { Button("Delete \(list?.count ?? 0) messages", role: .destructive) { delete(list ?? [], everyone: false) } }
         .task(id: app.seq) { if !busy { await load() } }.refreshable { await load() }
@@ -176,7 +177,11 @@ struct SecretsView: View {
         }.contentShape(Rectangle()).onTapGesture { if m.hides { open ? reveal.hide(m) : reveal.show(m) } }
     }
 
-    private func load() async { do { list = try await app.api?.get("secrets") } catch { if list == nil { list = [] }; app.toast = error.localizedDescription } }
+    private func load() async { 
+        guard let api = app.api else { return failed = "Your Mac isn't connected." }
+        // Never "Nothing found" unless the Mac really looked.
+        do { list = try await api.get("secrets"); failed = nil } catch is CancellationError {} catch { failed = error.localizedDescription; if list != nil { app.toast = failed } }
+    }
 
     private func delete(_ l: [Message], everyone: Bool) {
         busy = true

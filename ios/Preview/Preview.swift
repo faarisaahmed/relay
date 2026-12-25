@@ -97,6 +97,9 @@ enum Preview {
             }
             await wait(1.6)
             snap(dir + "/" + s.filter { $0.isLetter || $0.isNumber }.prefix(24) + ".png")
+            // With a file called "shoot" in the folder, each screen stays until something outside has photographed it.
+            let shot = dir + "/" + s.filter { $0.isLetter || $0.isNumber }.prefix(24) + ".ok"
+            if FileManager.default.fileExists(atPath: dir + "/shoot") { for _ in 0..<100 where !FileManager.default.fileExists(atPath: shot) { await wait(0.1) } }
         }
         print("messages loaded:", table()?.numberOfRows(inSection: 0) ?? 0)
         exit(0)

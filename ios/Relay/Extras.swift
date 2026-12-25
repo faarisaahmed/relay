@@ -46,7 +46,7 @@ struct CatchUpView: View {
     }
     private func load() async {
         reminders = await Reminders.all()
-        do { c = try await app.api?.get("catchup") } catch { if c == nil { c = CatchUp(forYou: [], news: [], events: [], polls: [], waiting: []); app.toast = error.localizedDescription } }
+        do { c = try await app.api?.get("catchup") } catch is CancellationError {} catch { if c == nil { c = CatchUp(forYou: [], news: [], events: [], polls: [], waiting: []); app.toast = error.localizedDescription } }
     }
     private func go(_ m: Message) { app.jumpTo = m.id; app.push(.chat(m.chat)) }
     @ViewBuilder private func section(_ t: String, _ l: [Message], _ icon: String) -> some View {
@@ -107,10 +107,10 @@ struct TimePicker: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section { ForEach(Self.ideas(), id: \.0) { t, d in Button { done(d); dismiss() } label: { LabeledContent(t, value: Clock.full(d)) }.foregroundStyle(Color.primary) } }
                 Section { DatePicker("Another time", selection: $date, in: Date().addingTimeInterval(60)...Date().addingTimeInterval(365 * 86400)); Button(button) { done(date); dismiss() }.font(.body.weight(.semibold)) }
-            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { dismiss() } }.tint(Theme.accent)
+            }.listRowBackground(Theme.theirs) }.themed().navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { dismiss() } }.tint(Theme.accent)
         }.presentationDetents([.medium, .large])
     }
 }
@@ -320,7 +320,7 @@ struct MacView: View {
         }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Your Mac").navigationBarTitleDisplayMode(.inline)
             .task { await load() }.refreshable { await load() }
     }
-    private func load() async { do { h = try await app.api?.get("health"); error = nil } catch { self.error = error.localizedDescription } }
+    private func load() async { do { h = try await app.api?.get("health"); error = nil } catch is CancellationError {} catch { self.error = error.localizedDescription } }
     private func line(_ t: String, _ ok: Bool, _ v: String) -> some View { HStack { Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? Theme.accent : .orange); Text(t); Spacer(); Text(v).foregroundStyle(Theme.faint).multilineTextAlignment(.trailing) } }
 }
 

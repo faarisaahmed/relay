@@ -180,7 +180,7 @@ struct FollowChannel: View {
     @State private var busy = false
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 ChannelSearch { found = $0 }
                 Section {
                     TextField("https://whatsapp.com/channel/…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(look)
@@ -197,7 +197,7 @@ struct FollowChannel: View {
                         Button(f.following ? "Open" : "Follow") { follow(f) }.font(.headline)
                     }
                 }
-            }
+            }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent)
             .overlay { if busy { ProgressView() } }.disabled(busy)
             .navigationTitle("Follow a channel").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Find", action: look).disabled(link.isEmpty) } }

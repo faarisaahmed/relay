@@ -276,7 +276,7 @@ struct Starred: View {
         List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain) }
             .listStyle(.plain).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
             .overlay { if let list, list.isEmpty { Text("Hold a message and tap Star to keep it here.").foregroundStyle(Theme.faint) } }
-            .task { do { let l: [Message]? = try await app.api?.get("starred"); list = l?.filter { app.chats[$0.chat.group]?.isPrivate != true } } catch { app.toast = error.localizedDescription } }
+            .task { do { let l: [Message]? = try await app.api?.get("starred"); list = l?.filter { app.chats[$0.chat.group]?.isPrivate != true } } catch is CancellationError {} catch { app.toast = error.localizedDescription } }
     }
 }
 

@@ -160,9 +160,9 @@ struct NewCommunity: View {
     @State private var busy = false
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section { TextField("Name", text: $name); TextField("What is it for?", text: $about, axis: .vertical) } footer: { Text("It comes with an announcements group for messages to everyone. You can add your groups afterwards.") }
-            }.navigationTitle("New community").navigationBarTitleDisplayMode(.inline)
+            }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("New community").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) { if busy { ProgressView() } else { Button("Create", action: create).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) } }
@@ -225,7 +225,7 @@ struct InviteSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 26).presentationDetents([.medium]).presentationDragIndicator(.visible)
-        .task { do { i = try await app.api?.get("invite", ["code": ref.code, "chat": ref.chat, "id": ref.id]) } catch { self.error = error.localizedDescription } }
+        .task { do { i = try await app.api?.get("invite", ["code": ref.code, "chat": ref.chat, "id": ref.id]) } catch is CancellationError {} catch { self.error = error.localizedDescription } }
     }
     private func join(_ i: Invitation) {
         if i.joined ?? false { dismiss(); app.show(chat: i.jid); return }
@@ -374,7 +374,7 @@ struct EventMaker: View {
     @Environment(\.dismiss) var dismiss
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section { TextField("What's happening?", text: $name); TextField("Details", text: $desc, axis: .vertical) }
                 Section {
                     DatePicker("Starts", selection: $start, in: Date()...)
@@ -385,13 +385,13 @@ struct EventMaker: View {
                     if link.isEmpty { Button { addCall() } label: { HStack { Label("Add a WhatsApp call", systemImage: "video"); if linking { Spacer(); ProgressView() } } }.disabled(linking) }
                 }
                 Section { Toggle("People can bring guests", isOn: $guests) }
-            }.tint(Theme.accent)
+            }.listRowBackground(Theme.theirs) }.themed()
             .navigationTitle("New event").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Send") { send() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
-        }
+        }.tint(Theme.accent)
     }
     private func addCall() {
         linking = true
@@ -515,6 +515,6 @@ struct Requests: View {
         .navigationTitle("Requests to join").navigationBarTitleDisplayMode(.inline)
         .task(id: app.groupVersion) { await load() }
     }
-    private func load() async { do { list = try await app.api?.post("group", GroupRequest(jid: jid, action: "requests")) } catch { list = list ?? []; app.toast = error.localizedDescription } }
+    private func load() async { do { list = try await app.api?.post("group", GroupRequest(jid: jid, action: "requests")) } catch is CancellationError {} catch { list = list ?? []; app.toast = error.localizedDescription } }
     private func act(_ a: String, _ r: JoinRequest) { app.run { api in let l: [JoinRequest] = try await api.post("group", GroupRequest(jid: jid, action: a, members: [r.jid])); await MainActor.run { list = l } } }
 }

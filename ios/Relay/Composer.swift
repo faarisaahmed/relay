@@ -534,7 +534,7 @@ struct PollMaker: View {
     private var filled: [String] { var s: [String] = []; for o in options.map({ $0.trimmingCharacters(in: .whitespaces) }) where !o.isEmpty && !s.contains(o) { s.append(o) }; return s }
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section("Question") { TextField("Ask something", text: $name, axis: .vertical) }
                 Section("Options") {
                     ForEach(options.indices, id: \.self) { i in TextField("Option \(i + 1)", text: $options[i]).onChange(of: options[i]) { v in if i == options.count - 1 && !v.isEmpty && options.count < 12 { options.append("") } } }
@@ -545,14 +545,14 @@ struct PollMaker: View {
                     Toggle("Hide who voted for what", isOn: $hide)
                     Toggle("Close voting at a set time", isOn: $ends.animation())
                     if ends { DatePicker("Closes", selection: $end, in: Date()...) }
-                }.tint(Theme.accent)
-            }
+                }
+            }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent)
             .navigationTitle("New poll").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Send") { done(Poll(name: name.trimmingCharacters(in: .whitespaces), multi: multi, options: filled.map { .init(name: $0) }, end: ends ? Int64(end.timeIntervalSince1970) * 1000 : nil, hide: hide, open: open ? true : nil)); dismiss() }.disabled(filled.count < 2 || name.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
-        }
+        }.tint(Theme.accent)
     }
 }
 

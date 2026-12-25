@@ -38,10 +38,10 @@ struct GifPicker: View {
     }
 
     private var setup: some View {
-        Form {
+        Form { Group {
             Section { Text("GIF search needs a free key from GIPHY, once. Sign in at developers.giphy.com, create an app with the API option, and paste its key here."); Link("Open developers.giphy.com", destination: URL(string: "https://developers.giphy.com/dashboard/")!) }
             Section { TextField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced()); Button("Save", action: save).disabled(key.count < 10) } footer: { Text(error ?? "Your Mac does the searching, so GIPHY sees what you search for but not your iPhone or your chats.").foregroundStyle(error == nil ? Theme.faint : .red) }
-        }
+        }.listRowBackground(Theme.theirs) }.themed()
     }
 
     private func load() async {
@@ -338,13 +338,13 @@ struct ArrivalMaker: View {
     @State private var every = 0
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section("Where") { Button { choosing = true } label: { Label(place?.name ?? (place == nil ? "Choose a place" : "Chosen place"), systemImage: "mappin.and.ellipse") } }
                 Section("Message when I arrive") { TextField("I'm here", text: $text) }
                 Section { Picker("On the way", selection: $every) { Text("Nothing").tag(0); Text("Where I am, every 10 minutes").tag(10); Text("Every 20 minutes").tag(20); Text("Every 30 minutes").tag(30) } } footer: { Text("Works with the app closed if you allow location \u{201C}Always\u{201D} and your Mac is reachable. It stops when you arrive, or after 8 hours.") }
                 let mine = style.prefs.arrivals.filter { $0.chat == chat && $0.until > Date() }
                 if !mine.isEmpty { Section("Already on") { ForEach(mine) { a in HStack { Text(a.name); Spacer(); Button("Stop") { Arrivals.shared.remove(a.id) }.buttonStyle(.borderless) } } } }
-            }.tint(Theme.accent).navigationTitle("Tell \(app.name(chat))").navigationBarTitleDisplayMode(.inline)
+            }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Tell \(app.name(chat))").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Start", action: start).disabled(place == nil) } }
                 .sheet(isPresented: $choosing) { PlacePicker { place = $0 } }
         }
