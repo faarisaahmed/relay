@@ -133,7 +133,7 @@ struct LinkSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { Text(url).font(.callout.monospaced()).textSelection(.enabled) } footer: { Text("Anyone with this link can join. It keeps working for later calls.") }
+                Section { Text(url).font(.callout.monospaced()).textSelection(.enabled) } footer: { Text("Anyone with this link can join. It keeps working for later calls.").font(.footnote) }
                 Section {
                     Button { sending = true } label: { Label("Send in a chat", systemImage: "paperplane") }
                     Button { UIPasteboard.general.string = url; app.toast = "Link copied." } label: { Label("Copy", systemImage: "doc.on.doc") }

@@ -86,7 +86,7 @@ struct FeelsView: View {
                 FeelPicture(f: f, dark: dark).frame(height: 214).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(on ? Theme.accent : Theme.faint.opacity(0.3), lineWidth: on ? 3 : 1))
                 VStack(spacing: 2) {
-                    HStack(spacing: 5) { if on { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }; Text(f.look.name) }.font(Fonts.sample(f.look.font, 16).weight(.semibold))
+                    HStack(spacing: 5) { if on { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }; Text(f.look.name) }.font(Fonts.sample(f.look.font, 16).weight(.semibold)).fontDesign(nil)
                     Text(f.about).font(.caption).foregroundStyle(Theme.faint).lineLimit(2, reservesSpace: true)
                 }.multilineTextAlignment(.center)
             }
@@ -103,7 +103,7 @@ struct FeelPicture: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Plate(kind: f.look.avatars).fill(Color(hex: p.accent).opacity(0.35)).frame(width: 18, height: 18)
-                Text("Maya").font(Fonts.sample(f.look.font, 12).weight(.semibold)).foregroundStyle(plain(p.bar))
+                Text("Maya").font(Fonts.sample(f.look.font, 12).weight(.semibold)).fontDesign(nil).foregroundStyle(plain(p.bar))
                 Spacer()
                 Image(systemName: "phone").font(.system(size: 10)).foregroundStyle(Color(hex: p.accent))
             }.padding(.horizontal, 10).frame(height: 32).background(Color(hex: p.bar))
@@ -123,7 +123,7 @@ struct FeelPicture: View {
     private func dot(_ c: Color) -> some View { Capsule().fill(c).frame(width: 20, height: 5).frame(maxWidth: .infinity) }
     private func plain(_ v: UInt32) -> Color { Color(hex: Theme.isDark(v) ? 0xFFFFFF : 0x111111) }
     private func bubble(_ t: String, _ mine: Bool) -> some View {
-        let words = Text(t).font(Fonts.sample(f.look.font, 11)).foregroundStyle(plain(mine ? p.mine : p.theirs)).lineLimit(1)
+        let words = Text(t).font(Fonts.sample(f.look.font, 11)).fontDesign(nil).foregroundStyle(plain(mine ? p.mine : p.theirs)).lineLimit(1)
         return words.padding(.horizontal, 8).padding(.vertical, 6).background { back(mine) }.frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
     @ViewBuilder private func back(_ mine: Bool) -> some View {

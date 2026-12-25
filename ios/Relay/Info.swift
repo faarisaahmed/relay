@@ -80,7 +80,7 @@ struct InfoView: View {
                     if canEdit { Button("Edit description") { draft = group?.topic ?? ""; editing = "topic" } }
                 }
             }
-            if !isGroup, jid != app.me { Section { TextField("Birthday, how you met, anything", text: Binding(get: { Style.shared.prefs.notes[jid] ?? "" }, set: { Style.shared.prefs.notes[jid] = $0.isEmpty ? nil : $0 }), axis: .vertical) } header: { Text("Private note").font(.footnote) } footer: { Text("Only on this phone.") } }
+            if !isGroup, jid != app.me { Section { TextField("Birthday, how you met, anything", text: Binding(get: { Style.shared.prefs.notes[jid] ?? "" }, set: { Style.shared.prefs.notes[jid] = $0.isEmpty ? nil : $0 }), axis: .vertical) } header: { Text("Private note").font(.footnote) } footer: { Text("Only on this phone.").font(.footnote) } }
     }
 
     @ViewBuilder private var calling: some View {

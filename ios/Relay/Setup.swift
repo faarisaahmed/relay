@@ -144,7 +144,7 @@ struct SettingsView: View {
             Section {
                 Button("Disconnect from this Mac", role: .destructive) { ask = "pair" }
                 if app.isLinked && app.state?.demo != true { Button("Unlink WhatsApp", role: .destructive) { ask = "link" } }
-            } footer: { Text("Relay \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Bridge \(app.state?.version ?? "–")") }
+            } footer: { Text("Relay \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Bridge \(app.state?.version ?? "–")").font(.footnote) }
         }.listRowBackground(Theme.theirs) }.themed()
         .header(Style.shared.prefs.label(2)).onAppear { size = app.files.size() }
         .confirmationDialog("", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), presenting: ask) { a in

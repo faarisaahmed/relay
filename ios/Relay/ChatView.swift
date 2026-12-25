@@ -389,7 +389,7 @@ struct PeoplePicker: View {
         List {
             if !recent.isEmpty { Section("Chats") { ForEach(recent, id: \.self, content: row) } }
             if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.self, content: row) } }
-        }.listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always))
+        }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always))
     }
     private func row(_ j: String) -> some View {
         Button { if let i = picked.firstIndex(of: j) { picked.remove(at: i) } else if picked.count < limit { picked.append(j) } else { app.toast = "You can pick up to \(limit)." } } label: {

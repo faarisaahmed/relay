@@ -86,7 +86,7 @@ struct LookView: View {
                     if let l = Look(code: UIPasteboard.general.string ?? "") { use(l, whole: true); app.toast = "Now using \(l.name)" } else { app.toast = "Copy a theme code first. It starts with relay-theme:" }
                 }
                 Button("Back to the original look", role: .destructive) { resetting = true }
-            } footer: { Text("A shared theme never includes photos, names or chats.") }
+            } footer: { Text("A shared theme never includes photos, names or chats.").font(.footnote) }
         }
         .alert("Name this theme", isPresented: $naming) {
             TextField("Name", text: $name)
@@ -139,12 +139,12 @@ struct ColoursView: View {
         LookPage(title: "Colors", scheme: d ? .dark : .light) {
             Section {
                 Picker("Mode", selection: Binding(get: { d }, set: { dark = $0 })) { Text("Light").tag(false); Text("Dark").tag(true) }.pickerStyle(.segmented)
-            } footer: { Text("Light and dark each have their own colors.") }
+            } footer: { Text("Light and dark each have their own colors.").font(.footnote) }
             Section {
                 row("Accent", \.accent, d); row("Your bubbles", \.mine, d); row("Their bubbles", \.theirs, d); row("Chat background", \.canvas, d); row("Lists and bars", \.bar, d)
             } footer: {
-                if Theme.isDark(p.bar) != d || Theme.isDark(p.canvas) != d { Text("The background or bars are a \(d ? "light color in dark" : "dark color in light") mode, so some text will be hard to read.") }
-                else if Theme.contrast(p.accent, p.bar) < 2.5 { Text("The accent is close to the bar color, so buttons will be hard to see.") }
+                if Theme.isDark(p.bar) != d || Theme.isDark(p.canvas) != d { Text("The background or bars are a \(d ? "light color in dark" : "dark color in light") mode, so some text will be hard to read.").font(.footnote) }
+                else if Theme.contrast(p.accent, p.bar) < 2.5 { Text("The accent is close to the bar color, so buttons will be hard to see.").font(.footnote) }
             }
             Section("Text in bubbles") { text("Your text", \.mineText, d); text("Their text", \.theirsText, d) }
         }
@@ -300,7 +300,7 @@ struct ListSettings: View {
                 ForEach($style.prefs.folders) { $f in NavigationLink { FolderView(folder: $f) } label: { LabeledContent(f.name, value: "\(f.chats.count)") } }
                     .onDelete { style.prefs.folders.remove(atOffsets: $0) }.onMove { style.prefs.folders.move(fromOffsets: $0, toOffset: $1) }
                 Button("New list") { name = ""; naming = true }
-            } header: { HStack { Text("Your lists"); Spacer(); if style.prefs.folders.count > 1 { EditButton().font(.footnote) } } } footer: { Text("Make lists like Family or Work. You can also hold a chat to add it to one.") }
+            } header: { HStack { Text("Your lists"); Spacer(); if style.prefs.folders.count > 1 { EditButton().font(.footnote) } } } footer: { Text("Make lists like Family or Work. You can also hold a chat to add it to one.").font(.footnote) }
             Section("Swipes") {
                 swipe("Swipe right", $style.prefs.swipeRight)
                 swipe("Swipe left", $style.prefs.swipeLeft)
@@ -356,7 +356,7 @@ struct ChattingSettings: View {
         Form { Group {
             Section {
                 HStack { ForEach(style.prefs.quick.indices, id: \.self) { i in Button { slot = Slot(id: i) } label: { Text(style.prefs.quick[i]).font(.system(size: 30)).frame(maxWidth: .infinity) }.buttonStyle(.plain).accessibilityHint("Change this reaction") } }
-            } header: { Text("Quick reactions").font(.footnote) } footer: { Text("Tap one to change it.") }
+            } header: { Text("Quick reactions").font(.footnote) } footer: { Text("Tap one to change it.").font(.footnote) }
             Section("Gestures") {
                 Picker("Double-tap a message", selection: Binding(get: { ["", "reply"].contains(style.prefs.doubleTap) ? style.prefs.doubleTap : "emoji" }, set: { style.prefs.doubleTap = $0 == "emoji" ? "❤️" : $0 })) {
                     Text("React").tag("emoji"); Text("Reply").tag("reply"); Text("Nothing").tag("")
@@ -370,11 +370,11 @@ struct ChattingSettings: View {
                 Toggle("Sticker button", isOn: $style.prefs.stickerButton)
                 Toggle("Camera button", isOn: $style.prefs.cameraButton)
             }
-            Section { NavigationLink { SnippetsView() } label: { LabeledContent("Quick replies", value: "\(style.prefs.snippets.count)") } } footer: { Text("Type / in a chat to use one.") }
+            Section { NavigationLink { SnippetsView() } label: { LabeledContent("Quick replies", value: "\(style.prefs.snippets.count)") } } footer: { Text("Type / in a chat to use one.").font(.footnote) }
             Section {
                 Picker("Photos and videos you send", selection: $style.prefs.photos) { Text("Smaller").tag("small"); Text("Good").tag("good"); Text("Best").tag("best") }
                 Picker("Load photos by themselves", selection: $style.prefs.loading) { Text("Always").tag("always"); Text("On Wi-Fi").tag("wifi"); Text("When tapped").tag("tap") }
-            } header: { Text("Quality and data").font(.footnote) } footer: { Text("Best sends photos up to 4096 pixels and video in 1080p.") }
+            } header: { Text("Quality and data").font(.footnote) } footer: { Text("Best sends photos up to 4096 pixels and video in 1080p.").font(.footnote) }
             Section("Calls") { Toggle("Show the call button in chats", isOn: $style.prefs.callButton) }
         }.listRowBackground(Theme.theirs) }.themed()
         .navigationTitle("Chatting").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
@@ -401,14 +401,14 @@ struct PrivacySettings: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         Form { Group {
-            Section { Toggle("Require Face ID", isOn: Binding(get: { lock }, set: { on in Task { if on { lock = true } else if await Unlock.ask("Turn off the lock") { lock = false } } })) } footer: { Text("Asks when you open Relay and before showing a hidden message.") }
+            Section { Toggle("Require Face ID", isOn: Binding(get: { lock }, set: { on in Task { if on { lock = true } else if await Unlock.ask("Turn off the lock") { lock = false } } })) } footer: { Text("Asks when you open Relay and before showing a hidden message.").font(.footnote) }
             SafetySettings()
-            Section { Toggle("Warn me about strangers", isOn: $style.prefs.strangers) } footer: { Text("Shows what's known about someone new before you answer.") }
+            Section { Toggle("Warn me about strangers", isOn: $style.prefs.strangers) } footer: { Text("Shows what's known about someone new before you answer.").font(.footnote) }
             Section {
                 Toggle("Send read receipts", isOn: Binding(get: { !style.prefs.hideRead }, set: { style.prefs.hideRead = !$0 }))
                 Toggle("Show when I'm typing", isOn: Binding(get: { !style.prefs.hideTyping }, set: { style.prefs.hideTyping = !$0 }))
                 Toggle("Show when I'm online", isOn: Binding(get: { !style.prefs.hideOnline }, set: { style.prefs.hideOnline = !$0; app.signal("online", "", on: $0) }))
-            } footer: { Text("These apply to what you do in Relay. While you appear offline, WhatsApp may not show you when others are online.") }
+            } footer: { Text("These apply to what you do in Relay. While you appear offline, WhatsApp may not show you when others are online.").font(.footnote) }
             WhatsAppPrivacy()
         }.listRowBackground(Theme.theirs) }.themed().navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
     }

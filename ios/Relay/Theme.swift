@@ -274,5 +274,7 @@ enum Formatter {
 
 extension View {
     /// Gives a settings page the theme's background.
-    func themed() -> some View { scrollContentBackground(.hidden).background(Backdrop(Theme.canvas)) }
+    /// The chosen font for a page: pages that slide up don't get it from the one below.
+    func lettered() -> some View { font(Theme.base).fontDesign(Theme.menus) }
+    func themed() -> some View { lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.canvas)) }
 }

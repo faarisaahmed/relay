@@ -148,7 +148,7 @@ struct SecretsView: View {
     @State private var busy = false
     var body: some View {
         List {
-            Section { EmptyView() } footer: { Text("Relay finds these by how they look, so it can miss some: photos, voice messages, and passwords made of plain words. Delete a message here and it also goes from the Mac's backups. If someone else has the chat, they may still have their copy, so change passwords that matter.") }
+            Section { EmptyView() } footer: { Text("Relay finds these by how they look, so it can miss some: photos, voice messages, and passwords made of plain words. Delete a message here and it also goes from the Mac's backups. If someone else has the chat, they may still have their copy, so change passwords that matter.").font(.footnote) }
             if let list, !list.isEmpty {
                 Section { ForEach(list, id: \.key) { row($0) } }.listRowBackground(Theme.theirs)
                 Section { Button("Delete all \(list.count) for me", role: .destructive) { all = true }.disabled(busy) }.listRowBackground(Theme.theirs)
@@ -209,9 +209,9 @@ extension AppModel {
 struct SafetySettings: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
-        Section { NavigationLink { SecretsView() } label: { Label("Find passwords in chats", systemImage: "key.viewfinder") } } footer: { Text("Messages that look like passwords, codes or card numbers stay hidden until you tap them.") }
+        Section { NavigationLink { SecretsView() } label: { Label("Find passwords in chats", systemImage: "key.viewfinder") } } footer: { Text("Messages that look like passwords, codes or card numbers stay hidden until you tap them.").font(.footnote) }
         if app.state?.push ?? false {
-            Section { Toggle("Names and text in notifications", isOn: Binding(get: { app.state?.previews ?? false }, set: { on in app.run { try await $0.act("alerts", ["on": .b(on)]) } })) } footer: { Text("Off, notifications only say “New message”. On, their text passes through Apple's servers to reach you.") }
+            Section { Toggle("Names and text in notifications", isOn: Binding(get: { app.state?.previews ?? false }, set: { on in app.run { try await $0.act("alerts", ["on": .b(on)]) } })) } footer: { Text("Off, notifications only say “New message”. On, their text passes through Apple's servers to reach you.").font(.footnote) }
         }
     }
 }

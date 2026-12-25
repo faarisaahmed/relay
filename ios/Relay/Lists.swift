@@ -65,7 +65,7 @@ struct ChatList: View {
             List {
                 if q.isEmpty && kind.isEmpty { SearchStart(kind: $kind); browse } else { results }
             }
-            .listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Style.shared.look.cards ? Theme.canvas : Theme.bar))
+            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Style.shared.look.cards ? Theme.canvas : Theme.bar))
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: prefs.searchBar ? .always : .automatic), prompt: "Search chats and messages")
         .task(id: q + "|" + kind) {
@@ -243,7 +243,7 @@ struct Archived: View {
     @EnvironmentObject var app: AppModel
     @State private var deleting: Chat?
     var body: some View {
-        List(app.archived) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Archived").navigationBarTitleDisplayMode(.inline)
+        List(app.archived) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Archived").navigationBarTitleDisplayMode(.inline)
             .overlay { if app.archived.isEmpty { Text("No archived chats").foregroundStyle(Theme.faint) } }
             .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { c in Button("Delete chat", role: .destructive) { app.set(c, "delete", 1) } }
     }
@@ -258,7 +258,7 @@ struct LockedChats: View {
     var body: some View {
         Group {
             if open {
-                List(app.hidden) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).scrollContentBackground(.hidden)
+                List(app.hidden) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).lettered().scrollContentBackground(.hidden)
                     .overlay { if app.hidden.isEmpty { Text("No locked chats").foregroundStyle(Theme.faint) } }
             } else { VStack(spacing: 16) { Image(systemName: "lock.fill").font(.system(size: 40)).foregroundStyle(Theme.accent); Button("Unlock", action: unlock).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
@@ -275,7 +275,7 @@ struct Starred: View {
     @State private var list: [Message]?
     var body: some View {
         List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain).listRowBackground(Color.clear) }
-            .listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
+            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
             .overlay { if let list, list.isEmpty { Text("Hold a message and tap Star to keep it here.").foregroundStyle(Theme.faint) } }
             .task { do { let l: [Message]? = try await app.api?.get("starred"); list = l?.filter { app.chats[$0.chat.group]?.isPrivate != true } } catch is CancellationError {} catch { app.toast = error.localizedDescription } }
     }
@@ -307,7 +307,7 @@ struct NewChat: View {
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 ForEach(people, id: \.jid) { p in Button { go(p.jid) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(app.name(p.jid)) } }.buttonStyle(.plain) }
                 }.listRowBackground(Color.clear)
-            }.listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar))
+            }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar))
                 .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, number or @username").textInputAutocapitalization(.never)
                 .sheet(isPresented: $scanning) { NavigationStack { Scanner { s in scanning = false; opened(s) }.ignoresSafeArea().navigationTitle("Scan a contact code").navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { scanning = false } } } }
                 .alert("@\(handle) uses a key", isPresented: $asking) { TextField("Key", text: $key).textInputAutocapitalization(.characters); Button("Continue") { find(key) }; Button("Cancel", role: .cancel) {} } message: { Text("Ask them for the short code people need to write to them.") }

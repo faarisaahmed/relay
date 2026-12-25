@@ -48,7 +48,7 @@ struct FontView: View {
                 Picker("Use it", selection: $style.look.fontPlace) { Text("Everywhere").tag("all"); Text("Only in messages").tag("chat") }
                 LabeledSlider("Text size", $style.look.textScale, 0.8...1.5)
                 Picker("Thickness", selection: $style.look.weight) { Text("Regular").tag("regular"); Text("Medium").tag("medium"); Text("Bold").tag("semibold") }.pickerStyle(.segmented)
-            } footer: { Text("Text size and thickness are for messages.") }
+            } footer: { Text("Text size and thickness are for messages.").font(.footnote) }
             ForEach(Fonts.groups, id: \.title) { g in
                 Section(g.title) { ForEach(g.list.filter { Fonts.designs[$0.id] != nil || Fonts.family($0.id) != nil }, id: \.id) { f in row(f.id, f.name) } }
             }
@@ -61,7 +61,7 @@ struct FontView: View {
     private func row(_ id: String, _ name: String) -> some View {
         let on = style.look.font == id
         return Button { style.look.font = id; Haptic.pick() } label: {
-            HStack { Text(name).font(Fonts.sample(id, 19)).foregroundStyle(Color.primary); Spacer(); if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.accent) } }.contentShape(Rectangle())
+            HStack { Text(name).font(Fonts.sample(id, 19)).fontDesign(nil).foregroundStyle(Color.primary); Spacer(); if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.accent) } }.contentShape(Rectangle())
         }.accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -189,14 +189,14 @@ struct MenuSettings: View {
                 ForEach(on, id: \.self) { t in line(t) }
                     .onMove { style.prefs.menu = { var l = $0; l.move(fromOffsets: $1, toOffset: $2); return l }(on, $0, $1) }
                     .onDelete { i in style.prefs.menu = on.enumerated().filter { !i.contains($0.offset) }.map(\.element) }
-            } header: { Text("In the menu").font(.footnote) } footer: { Text("Drag to change the order. Tap one to change its icon or name. Chats and Settings always stay.") }
+            } header: { Text("In the menu").font(.footnote) } footer: { Text("Drag to change the order. Tap one to change its icon or name. Chats and Settings always stay.").font(.footnote) }
             if !off.isEmpty {
                 Section {
                     ForEach(off, id: \.self) { t in
                         Button { withAnimation { style.prefs.menu = Tab.clean(on.dropLast(on.last == 2 ? 1 : 0) + [t] + (on.last == 2 ? [2] : [])) } } label: { HStack { icon(t); Text(style.prefs.label(t)).foregroundStyle(Color.primary); Spacer(); Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.system(size: 20)) } }
                             .disabled(on.count >= Tab.most).accessibilityLabel("Add " + style.prefs.label(t))
                     }
-                } header: { Text("More").font(.footnote) } footer: { if on.count >= Tab.most { Text("The menu holds five. Remove one to add another.") } }
+                } header: { Text("More").font(.footnote) } footer: { if on.count >= Tab.most { Text("The menu holds five. Remove one to add another.").font(.footnote) } }
             }
             Section("Style") {
                 Picker("Style", selection: $style.prefs.menuStyle) { Text("Bar").tag("bar"); Text("Floating").tag("floating") }.pickerStyle(.segmented)
@@ -304,7 +304,7 @@ struct PersonLook: View {
             }.listRowBackground(Color.clear)
             Section {
                 HStack { TextField(app.usual(jid), text: $name).focused($typing).submitLabel(.done).onSubmit { app.rename(jid, name) }; if !name.isEmpty { Button { name = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.borderless).accessibilityLabel("Clear") } }
-            } header: { Text("Nickname").font(.footnote) } footer: { Text("Only you see this, and only in Relay.") }
+            } header: { Text("Nickname").font(.footnote) } footer: { Text("Only you see this, and only in Relay.").font(.footnote) }
             Section {
                 HStack { Text("Emoji"); Spacer(); if touch.emoji != nil { Button("Remove") { style.touch(jid) { $0.emoji = nil } }.buttonStyle(.borderless).font(.footnote) }; Button { choosing = true } label: { if let e = touch.emoji { Text(e).font(.system(size: 26)) } else { Text("Choose") } }.buttonStyle(.borderless) }
                 HStack {

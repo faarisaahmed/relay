@@ -314,9 +314,9 @@ struct MacView: View {
                 }
                 Section {
                     line("Newest backup", h.backup != nil, h.backup.map { Clock.full(Date(timeIntervalSince1970: Double($0) / 1000)) } ?? "None yet")
-                } footer: { Text("The Mac keeps the last three days' copies of your messages, so they're still yours whatever happens to the account. To save a chat as text, open its details and tap Export.") }
+                } footer: { Text("The Mac keeps the last three days' copies of your messages, so they're still yours whatever happens to the account. To save a chat as text, open its details and tap Export.").font(.footnote) }
             } else if let error { Text(error).foregroundStyle(Theme.faint) } else { ProgressView() }
-            Section { Toggle("Tell me if my Mac stops answering", isOn: $style.prefs.watchMac) } footer: { Text("iOS decides how often Relay may check in the background, usually a few times a day. This needs Tailscale, so that being away from home doesn't look like a problem.") }
+            Section { Toggle("Tell me if my Mac stops answering", isOn: $style.prefs.watchMac) } footer: { Text("iOS decides how often Relay may check in the background, usually a few times a day. This needs Tailscale, so that being away from home doesn't look like a problem.").font(.footnote) }
         }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Your Mac").navigationBarTitleDisplayMode(.inline)
             .task { await load() }.refreshable { await load() }
     }
@@ -396,7 +396,7 @@ struct ProfileView: View {
     var body: some View {
         Form { Group {
             Section { VStack(spacing: 10) { ZStack { Avatar(jid: app.me, size: 110); if busy { ProgressView() } }; PhotosPicker(selection: $photo, matching: .images) { Text("Change photo") } }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
-            Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name").font(.footnote) } footer: { Text("People you message see this if they haven't saved your number.") }
+            Section { HStack { TextField("Your name", text: $name); if name != app.state?.name ?? "" && !name.isEmpty { Button("Save") { save("name", name) }.buttonStyle(.borderless) } } } header: { Text("Name").font(.footnote) } footer: { Text("People you message see this if they haven't saved your number.").font(.footnote) }
             Section("About") { HStack { TextField("About", text: $about, axis: .vertical); if about != was { Button("Save") { save("about", about); was = about }.buttonStyle(.borderless) } } }
             UsernameSection()
             Section { NavigationLink { MyCode() } label: { Label("My contact code", systemImage: "qrcode") } }

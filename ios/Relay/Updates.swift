@@ -36,7 +36,7 @@ struct UpdatesView: View {
                     Button { following = true } label: { Label("Follow a channel", systemImage: "plus") }.listRowBackground(Color.clear)
                 } header: { Text("Channels") }
             }
-            .listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).refreshable { await load() }
+            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).refreshable { await load() }
         }
         .header("Updates")
         .toolbar { ToolbarItem(placement: .primaryAction) { if busy { ProgressView() } else { add { Image(systemName: "plus") } } } }
@@ -185,7 +185,7 @@ struct FollowChannel: View {
                 Section {
                     TextField("https://whatsapp.com/channel/…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(look)
                     if UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings { Button("Paste link") { link = UIPasteboard.general.string ?? link; look() } }
-                } footer: { Text("Or paste a channel's link.") }
+                } footer: { Text("Or paste a channel's link.").font(.footnote) }
                 if let error { Text(error).foregroundStyle(.red) }
                 if let f = found {
                     Section {
@@ -243,7 +243,7 @@ struct ChannelPage: View {
             }.listRowBackground(Theme.theirs)
             Section { Button("Unfollow", role: .destructive) { leaving = true } }.listRowBackground(Theme.theirs)
         }
-        .tint(Theme.accent).scrollContentBackground(.hidden).background(Theme.canvas).navigationTitle("Channel").navigationBarTitleDisplayMode(.inline)
+        .tint(Theme.accent).lettered().scrollContentBackground(.hidden).background(Theme.canvas).navigationTitle("Channel").navigationBarTitleDisplayMode(.inline)
         .task { info = try? await app.api?.get("channel", ["q": jid]) }
         .confirmationDialog("Stop following this channel?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Unfollow", role: .destructive) { if let c = app.chats[jid] { app.updates = []; app.path = []; app.set(c, "delete", 1) } }

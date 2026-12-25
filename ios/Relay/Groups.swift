@@ -147,7 +147,7 @@ struct LinkGroups: View {
                 Button {
                     app.run { api in let _: API.OK = try await api.post("group", GroupRequest(jid: g.jid, action: "link", parent: community)); await MainActor.run { done(); dismiss() } }
                 } label: { HStack { Avatar(jid: g.jid, size: 40); Text(app.name(g.jid)); Spacer(); Image(systemName: "plus.circle").foregroundStyle(Theme.accent) }.contentShape(Rectangle()) }.buttonStyle(.plain)
-            }.listStyle(.plain).scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+            }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
         }
     }
 }
@@ -161,7 +161,7 @@ struct NewCommunity: View {
     var body: some View {
         NavigationStack {
             Form { Group {
-                Section { TextField("Name", text: $name); TextField("What is it for?", text: $about, axis: .vertical) } footer: { Text("It comes with an announcements group for messages to everyone. You can add your groups afterwards.") }
+                Section { TextField("Name", text: $name); TextField("What is it for?", text: $about, axis: .vertical) } footer: { Text("It comes with an announcements group for messages to everyone. You can add your groups afterwards.").font(.footnote) }
             }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("New community").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

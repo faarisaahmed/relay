@@ -40,7 +40,7 @@ struct GifPicker: View {
     private var setup: some View {
         Form { Group {
             Section { Text("GIF search needs a free key from GIPHY, once. Sign in at developers.giphy.com, create an app with the API option, and paste its key here."); Link("Open developers.giphy.com", destination: URL(string: "https://developers.giphy.com/dashboard/")!) }
-            Section { TextField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced()); Button("Save", action: save).disabled(key.count < 10) } footer: { Text(error ?? "Your Mac does the searching, so GIPHY sees what you search for but not your iPhone or your chats.").foregroundStyle(error == nil ? Theme.faint : .red) }
+            Section { TextField("Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced()); Button("Save", action: save).disabled(key.count < 10) } footer: { Text(error ?? "Your Mac does the searching, so GIPHY sees what you search for but not your iPhone or your chats.").font(.footnote).foregroundStyle(error == nil ? Theme.faint : .red) }
         }.listRowBackground(Theme.theirs) }.themed()
     }
 
@@ -114,7 +114,7 @@ struct BroadcastsView: View {
                 ForEach($style.prefs.broadcasts) { $b in NavigationLink { BroadcastPage(b: $b) } label: { VStack(alignment: .leading, spacing: 2) { Text(b.name); Text(b.people.isEmpty ? "Nobody yet" : b.people.prefix(4).map(app.name).joined(separator: ", ") + (b.people.count > 4 ? " and \(b.people.count - 4) more" : "")).font(.footnote).foregroundStyle(Theme.faint).lineLimit(1) } } }
                     .onDelete { style.prefs.broadcasts.remove(atOffsets: $0) }
                 Button("New list") { name = ""; naming = true }
-            } footer: { Text("Everyone on a list gets the message in their own chat with you, and can't see who else did. Answers come back to those chats.") }.listRowBackground(Theme.theirs)
+            } footer: { Text("Everyone on a list gets the message in their own chat with you, and can't see who else did. Answers come back to those chats.").font(.footnote) }.listRowBackground(Theme.theirs)
         }.themed().tint(Theme.accent).navigationTitle("Broadcast lists").navigationBarTitleDisplayMode(.inline)
             .alert("Name the list", isPresented: $naming) { TextField("Family, team, neighbours", text: $name); Button("Create") { let n = name.trimmingCharacters(in: .whitespaces); if !n.isEmpty { style.prefs.broadcasts.append(Broadcast(name: n)) } }; Button("Cancel", role: .cancel) {} }
     }
@@ -134,7 +134,7 @@ struct BroadcastPage: View {
                 Section {
                     ForEach(b.people, id: \.self) { j in HStack { Avatar(jid: j, size: 34); Text(app.name(j)) } }.onDelete { b.people.remove(atOffsets: $0) }
                     Button(b.people.isEmpty ? "Add people" : "Change people") { picked = b.people; picking = true }
-                } header: { Text("\(b.people.count) people").font(.footnote) } footer: { Text("Only add people who expect to hear from you. Accounts that message many strangers get restricted.") }.listRowBackground(Theme.theirs)
+                } header: { Text("\(b.people.count) people").font(.footnote) } footer: { Text("Only add people who expect to hear from you. Accounts that message many strangers get restricted.").font(.footnote) }.listRowBackground(Theme.theirs)
                 if !b.sent.isEmpty { Section("Sent") { ForEach(b.sent.reversed()) { s in VStack(alignment: .leading, spacing: 3) { Text(s.text); Text("\(Clock.full(s.at)) · \(s.count) people").font(.caption).foregroundStyle(Theme.faint) } } }.listRowBackground(Theme.theirs) }
             }.themed()
             HStack(alignment: .bottom, spacing: 8) {
@@ -213,7 +213,7 @@ struct UsernameSection: View {
                 if busy { ProgressView() } else if now != nil && text != now?.name { Button(text.isEmpty ? "Remove" : "Save") { save(text) }.buttonStyle(.borderless) }
             }
             if !others.isEmpty { ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(others, id: \.self) { o in Button("@" + o) { text = o; save(o) }.buttonStyle(.bordered).controlSize(.small) } } } }
-        } header: { Text("Username").font(.footnote) } footer: { Text(note ?? (now?.reserved ?? false ? "Held for you. It isn't in use until WhatsApp opens usernames where you are." : "People can find you by it without your number.")) }
+        } header: { Text("Username").font(.footnote) } footer: { Text(note ?? (now?.reserved ?? false ? "Held for you. It isn't in use until WhatsApp opens usernames where you are." : "People can find you by it without your number.")).font(.footnote) }
             .task { do { let u: Username? = try await app.api?.get("username"); now = u; text = u?.name ?? "" } catch { note = error.localizedDescription } }
     }
     private func save(_ s: String) {
@@ -341,7 +341,7 @@ struct ArrivalMaker: View {
             Form { Group {
                 Section("Where") { Button { choosing = true } label: { Label(place?.name ?? (place == nil ? "Choose a place" : "Chosen place"), systemImage: "mappin.and.ellipse") } }
                 Section("Message when I arrive") { TextField("I'm here", text: $text) }
-                Section { Picker("On the way", selection: $every) { Text("Nothing").tag(0); Text("Where I am, every 10 minutes").tag(10); Text("Every 20 minutes").tag(20); Text("Every 30 minutes").tag(30) } } footer: { Text("Works with the app closed if you allow location \u{201C}Always\u{201D} and your Mac is reachable. It stops when you arrive, or after 8 hours.") }
+                Section { Picker("On the way", selection: $every) { Text("Nothing").tag(0); Text("Where I am, every 10 minutes").tag(10); Text("Every 20 minutes").tag(20); Text("Every 30 minutes").tag(30) } } footer: { Text("Works with the app closed if you allow location \u{201C}Always\u{201D} and your Mac is reachable. It stops when you arrive, or after 8 hours.").font(.footnote) }
                 let mine = style.prefs.arrivals.filter { $0.chat == chat && $0.until > Date() }
                 if !mine.isEmpty { Section("Already on") { ForEach(mine) { a in HStack { Text(a.name); Spacer(); Button("Stop") { Arrivals.shared.remove(a.id) }.buttonStyle(.borderless) } } } }
             }.listRowBackground(Theme.theirs) }.themed().tint(Theme.accent).navigationTitle("Tell \(app.name(chat))").navigationBarTitleDisplayMode(.inline)

@@ -84,7 +84,7 @@ struct WhatsAppPrivacy: View {
                     }
                 }
             }
-        } header: { Text("On all your devices").font(.footnote) } footer: { Text(note ?? "Calls from people you don't know still show up in Calls.").foregroundStyle(note == nil ? Theme.faint : .red) }
+        } header: { Text("On all your devices").font(.footnote) } footer: { Text(note ?? "Calls from people you don't know still show up in Calls.").font(.footnote).foregroundStyle(note == nil ? Theme.faint : .red) }
             .task { do { p = try await app.api?.get("privacy") } catch is CancellationError {} catch { note = error.localizedDescription } }
         if let p {
             Section { Menu("Disappearing messages in new chats") { ForEach([(0, "Off"), (86400, "24 hours"), (604800, "7 days"), (7776000, "90 days")], id: \.0) { s, t in Button(t) { app.run { try await $0.act("privacy", ["action": "timer", "value": .i(Int64(s))]) }; app.toast = "New chats: " + t.lowercased() } } } }
