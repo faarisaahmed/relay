@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,8 @@ import (
 	"go.mau.fi/whatsmeow/proto/waMmsRetry"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"go.mau.fi/whatsmeow/util/cbcutil"
+	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"golang.org/x/image/draw"
 	"golang.org/x/net/html"
 	"google.golang.org/protobuf/proto"
@@ -418,12 +421,51 @@ func (a *App) fetch(ctx context.Context, r *Row, dest string, ask bool) error {
 		if path, err = a.reupload(ctx, cli, r, d.GetMediaKey()); err == nil {
 			setPath(unwrap(m), path)
 			err = cli.DownloadToFile(ctx, d, f)
+			if errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256) {
+				err = openResent(f, d.GetMediaKey(), whatsmeow.GetMediaType(d))
+			}
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
 	return os.Rename(f.Name(), dest)
+}
+
+// openResent decrypts, in place, a file the phone encrypted again before sending
+// it. The hash in the message no longer fits then, but the signature made with
+// the message's own key still shows that the file is genuine.
+func openResent(f *os.File, key []byte, kind whatsmeow.MediaType) error {
+	const macSize = 10
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := st.Size() - macSize
+	if size <= 0 {
+		return whatsmeow.ErrTooShortFile
+	}
+	mac := make([]byte, macSize)
+	if _, err = f.ReadAt(mac, size); err != nil {
+		return err
+	}
+	k := hkdfutil.SHA256(key, nil, []byte(kind), 112)
+	iv, cipherKey, macKey := k[:16], k[16:48], k[48:80]
+	h := hmac.New(sha256.New, macKey)
+	h.Write(iv)
+	if _, err = io.Copy(h, io.NewSectionReader(f, 0, size)); err != nil {
+		return err
+	}
+	if !hmac.Equal(h.Sum(nil)[:macSize], mac) {
+		return whatsmeow.ErrInvalidMediaHMAC
+	}
+	if err = f.Truncate(size); err != nil {
+		return err
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return cbcutil.DecryptFile(cipherKey, iv, f)
 }
 
 func isGone(err error) bool {

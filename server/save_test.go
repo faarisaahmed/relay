@@ -1,14 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waMmsRetry"
+	"go.mau.fi/whatsmeow/util/cbcutil"
+	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -104,5 +113,47 @@ func TestPhoneAnswers(t *testing.T) {
 		if err != c.want || (path == "/p") != (c.want == nil) {
 			t.Fatalf("%v, %v: got %q, %v", c.n, c.err, path, err)
 		}
+	}
+}
+
+func TestOpenResent(t *testing.T) {
+	key, want := []byte("0123456789abcdef0123456789abcdef"), []byte(strings.Repeat("a photo ", 9000))
+	k := hkdfutil.SHA256(key, nil, []byte(whatsmeow.MediaImage), 112)
+	sealed, err := cbcutil.Encrypt(k[16:48], k[:16], want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hmac.New(sha256.New, k[48:80])
+	h.Write(k[:16])
+	h.Write(sealed)
+	whole := append(slices.Clone(sealed), h.Sum(nil)[:10]...)
+	open := func(b, key []byte) ([]byte, error) {
+		name := filepath.Join(t.TempDir(), "f")
+		if err := os.WriteFile(name, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(name, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err = openResent(f, key, whatsmeow.MediaImage); err != nil {
+			return nil, err
+		}
+		return os.ReadFile(name)
+	}
+	if got, err := open(whole, key); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("got %d bytes, %v", len(got), err)
+	}
+	bad := slices.Clone(whole)
+	bad[500] ^= 1
+	if _, err := open(bad, key); !errors.Is(err, whatsmeow.ErrInvalidMediaHMAC) {
+		t.Fatalf("a changed file was accepted: %v", err)
+	}
+	if _, err := open(whole, []byte("another key another key another k")); !errors.Is(err, whatsmeow.ErrInvalidMediaHMAC) {
+		t.Fatalf("a wrong key was accepted: %v", err)
+	}
+	if _, err := open(whole[:9], key); err == nil {
+		t.Fatal("a stub was accepted")
 	}
 }

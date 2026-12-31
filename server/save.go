@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -196,6 +197,13 @@ func (a *App) saveOne(ctx context.Context, x attachment, ask bool) error {
 	}
 	base := a.mediaBase(x.chat, x.id)
 	if _, err = a.downloads.Do(base, func() (string, error) { return base, a.fetch(ctx, r, base, ask) }); err != nil {
+		if !errors.Is(err, errExpired) && !errors.Is(err, errLacks) && !errors.Is(err, errRefused) {
+			why := err
+			if u := (*url.Error)(nil); errors.As(err, &u) {
+				why = u.Err // without the address
+			}
+			a.log("a %s didn't come through: %v", r.Msg.Kind, why)
+		}
 		return err
 	}
 	if _, err = a.store.Get(x.chat, x.id); err != nil {
