@@ -17,6 +17,7 @@ usage() {
 ./relay.sh status     is it running?
 ./relay.sh check      is this Mac ready to be relied on? Says what to change
 ./relay.sh pair       show the pairing code for the phone here
+./relay.sh save       copy every photo, video and older message here, before changing phones
 ./relay.sh unpair     lost the phone? cut off its access, then pair again
 ./relay.sh logs       follow the log
 ./relay.sh push       turn on notifications: push <AuthKey_….p8> <team ID>
@@ -117,6 +118,15 @@ case ${1:-} in
   stop) stop; print "Relay is stopped." ;;
   status) if running; then print "Relay is running."; tail -3 "$DIR/relay.log"; else print "Relay is not running."; exit 1; fi ;;
   check) check ;;
+  save)
+    running || { print "Relay isn't running. Start it with ./relay.sh start"; exit 1; }
+    "$BIN" -vault "$DIR" save
+    print "Keep WhatsApp open on your main phone. This can take hours; closing this window doesn't stop it."
+    while true; do
+      sleep 5; now=$("$BIN" -vault "$DIR" saved 2>/dev/null) || break
+      [[ $now != ${was:-} ]] && print "$now"; was=$now
+      [[ $now == finished* ]] && break
+    done ;;
   unpair) stop; "$BIN" -vault "$DIR" unpair; start; "$BIN" -vault "$DIR" pair 2>/dev/null ;;
   pair) "$BIN" -vault "$DIR" pair 2>/dev/null ;;
   push)

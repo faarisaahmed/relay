@@ -363,7 +363,7 @@ func (a *App) Media(ctx context.Context, chat, id string, m4a bool) (path, mimeT
 		if a.demo {
 			return "", "", errors.New("not available in the demo")
 		}
-		if _, err = a.downloads.Do(base, func() (string, error) { return base, a.fetch(ctx, r, base) }); err != nil {
+		if _, err = a.downloads.Do(base, func() (string, error) { return base, a.fetch(ctx, r, base, true) }); err != nil {
 			return "", "", err
 		}
 	}
@@ -383,7 +383,8 @@ func (a *App) Media(ctx context.Context, chat, id string, m4a bool) (path, mimeT
 	return base, mimeType, nil
 }
 
-func (a *App) fetch(ctx context.Context, r *Row, dest string) error {
+// fetch downloads an attachment. If it has expired, ask lets it bother the phone.
+func (a *App) fetch(ctx context.Context, r *Row, dest string, ask bool) error {
 	m := &waE2E.Message{}
 	if err := proto.Unmarshal(r.Raw, m); err != nil {
 		return err
@@ -409,6 +410,9 @@ func (a *App) fetch(ctx context.Context, r *Row, dest string) error {
 		return writeFile(dest, b)
 	}
 	err = cli.DownloadToFile(ctx, d, f)
+	if isGone(err) && !ask {
+		return errExpired
+	}
 	if isGone(err) { // expired on WhatsApp's servers: ask the phone to upload it again
 		var path string
 		if path, err = a.reupload(ctx, cli, r, d.GetMediaKey()); err == nil {
@@ -444,7 +448,6 @@ func setPath(m *waE2E.Message, path string) {
 }
 
 func (a *App) reupload(ctx context.Context, cli *whatsmeow.Client, r *Row, key []byte) (string, error) {
-	gone := errors.New("this file has expired; open WhatsApp on your phone and try again")
 	ch := make(chan *events.MediaRetry, 1)
 	a.retries.Store(r.Msg.ID, ch)
 	defer a.retries.Delete(r.Msg.ID)
@@ -457,13 +460,13 @@ func (a *App) reupload(ctx context.Context, cli *whatsmeow.Client, r *Row, key [
 	case e := <-ch:
 		n, err := whatsmeow.DecryptMediaRetryNotification(e, key)
 		if err != nil || n.GetResult() != waMmsRetry.MediaRetryNotification_SUCCESS {
-			return "", gone
+			return "", errLacks
 		}
 		return n.GetDirectPath(), nil
 	case <-ctx.Done():
 	case <-time.After(25 * time.Second):
 	}
-	return "", gone
+	return "", errSilent
 }
 
 // ---- profile photos ----

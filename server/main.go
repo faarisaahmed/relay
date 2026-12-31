@@ -50,7 +50,7 @@ func main() {
 	port := flag.Int("port", 0, "override the phone port")
 	admin := flag.Int("admin-port", 0, "override the setup page port")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | unpair | setup-url | push <key.p8> <team id> <bundle id>")
+		fmt.Fprintln(os.Stderr, "usage: relay [flags] run | pair | unpair | setup-url | save | saved | push <key.p8> <team id> <bundle id>")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -115,6 +115,18 @@ func command(ctx context.Context, dir string, v *vault, port, admin int, demo bo
 		fmt.Println("Every phone is unpaired. Scan the new code to pair yours again.")
 	case "setup-url":
 		fmt.Printf("http://127.0.0.1:%d/?k=%s\n", a.cfg.AdminPort, a.setupKey(time.Now()))
+	case "save":
+		return a.askToSave()
+	case "saved":
+		s, ok := a.savedSoFar()
+		if !ok {
+			fmt.Println("waiting to start")
+			return nil
+		}
+		fmt.Printf("%s: %d of %d photos, videos and files saved, %d no longer exist, %d older messages found\n", pick(s.Done, "finished", s.Step), s.Saved, s.Total, s.Lost, s.Older)
+		if s.Note != "" {
+			fmt.Println(s.Note)
+		}
 	case "push":
 		if err = a.setPush(flag.Arg(1), flag.Arg(2), flag.Arg(3)); err != nil {
 			return err
@@ -188,6 +200,9 @@ func (a *App) run(ctx context.Context, cert tls.Certificate, demo bool) error {
 	}
 	go a.sendLater(ctx)
 	go a.lookAfter(ctx)
+	if !demo {
+		go a.saveWhenAsked(ctx)
+	}
 	select {
 	case err = <-fail:
 		return err

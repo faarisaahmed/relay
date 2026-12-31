@@ -279,7 +279,7 @@ func (a *App) scrub() error {
 	if err := a.store.Shred(); err != nil {
 		return err
 	}
-	return a.freshBackup(true)
+	return a.freshBackup()
 }
 
 // scrubSoon runs scrub once deletions have settled.

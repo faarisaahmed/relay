@@ -998,6 +998,7 @@ func (a *App) onHistory(cli *whatsmeow.Client, h *waHistorySync.HistorySync) {
 		}
 		return
 	}
+	a.imported.Store(nowMS())
 	if p := int(h.GetProgress()); kind == waHistorySync.HistorySync_RECENT || kind == waHistorySync.HistorySync_FULL {
 		a.setState(func(s *State) { s.Syncing = pick(p >= 100, 0, p) })
 	}

@@ -50,7 +50,8 @@ type App struct {
 	vault     *vault
 	showText  atomic.Bool
 	scrubbing atomic.Bool
-	dirty     atomic.Bool // something was deleted since the last cleanup
+	dirty     atomic.Bool  // something was deleted since the last cleanup
+	imported  atomic.Int64 // when history last arrived; 0 once it is backed up
 	setupMu   sync.Mutex
 	setups    map[string]time.Time // open setup pages
 	usedKeys  map[string]bool

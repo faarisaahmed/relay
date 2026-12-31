@@ -288,10 +288,20 @@ func asks(text string) bool { return strings.ContainsAny(text, "?？؟") }
 // ---- backups and exports ----
 
 // backup keeps the last three days' copies of the message database.
-func (a *App) backup() error { return a.freshBackup(false) }
+func (a *App) backup() error {
+	// The first one can catch an import halfway, so make it again once that's over.
+	if t := a.imported.Load(); t > 0 && nowMS()-t > 60_000 && a.imported.CompareAndSwap(t, 0) {
+		return a.remakeBackup()
+	}
+	return a.makeBackup(false, 3)
+}
 
-// freshBackup replaces today's backup, and drops older ones, if asked to.
-func (a *App) freshBackup(replace bool) error {
+func (a *App) remakeBackup() error { return a.makeBackup(true, 3) }
+
+// freshBackup replaces today's backup and drops older ones, so that nothing deleted is left in them.
+func (a *App) freshBackup() error { return a.makeBackup(true, 1) }
+
+func (a *App) makeBackup(replace bool, keep int) error {
 	name := a.path("backups", "relay-"+time.Now().Format("2006-01-02")+".db")
 	if fileExists(name) && !replace {
 		return nil
@@ -308,7 +318,7 @@ func (a *App) freshBackup(replace bool) error {
 	if err := os.Rename(tmp, name); err != nil {
 		return err
 	}
-	for _, old := range a.backups()[min(pick(replace, 1, 3), len(a.backups())):] {
+	for _, old := range a.backups()[min(keep, len(a.backups())):] {
 		_ = os.Remove(old)
 	}
 	return nil

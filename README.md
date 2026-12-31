@@ -104,6 +104,8 @@ What this can't do: while Relay runs, malware on your Mac account can read your 
 
 A Mac can't be the main device, only a linked one. The account has to stay registered in WhatsApp on a phone, or on an iPad where WhatsApp offers that. If your iPhone can't run WhatsApp any more, move the number to another device, such as a spare Android phone, then link this Mac to it. Open WhatsApp there every week or so to keep the link alive.
 
+Before you move the number, run `./relay.sh save` with WhatsApp open on the old phone. WhatsApp's servers keep photos and videos for only about 30 days, and after that only the main phone can send them again. This copies them all to the Mac, with any older messages the phone still has.
+
 If WhatsApp says your iPhone needs an iOS update, take it seriously: old versions are being attacked through websites, and an attacker could read Relay too.
 
 ## Limits
