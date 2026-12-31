@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waMmsRetry"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestSaveRounds(t *testing.T) {
@@ -75,5 +80,29 @@ func TestBackupAfterImport(t *testing.T) {
 	defer s.Close()
 	if s.chats["1@s.whatsapp.net"] == nil {
 		t.Fatal("the backup is still the early one")
+	}
+}
+
+func TestPhoneAnswers(t *testing.T) {
+	a := &App{}
+	as := func(r waMmsRetry.MediaRetryNotification_ResultType) *waMmsRetry.MediaRetryNotification {
+		return &waMmsRetry.MediaRetryNotification{Result: &r, DirectPath: proto.String("/p")}
+	}
+	for _, c := range []struct {
+		n    *waMmsRetry.MediaRetryNotification
+		err  error
+		want error
+	}{
+		{as(waMmsRetry.MediaRetryNotification_SUCCESS), nil, nil},
+		{as(waMmsRetry.MediaRetryNotification_NOT_FOUND), nil, errLacks},
+		{nil, whatsmeow.ErrMediaNotAvailableOnPhone, errLacks},
+		{as(waMmsRetry.MediaRetryNotification_GENERAL_ERROR), nil, errRefused},
+		{as(waMmsRetry.MediaRetryNotification_DECRYPTION_ERROR), nil, errRefused},
+		{nil, errors.New("garbled"), errRefused},
+	} {
+		path, err := a.answer(c.n, c.err)
+		if err != c.want || (path == "/p") != (c.want == nil) {
+			t.Fatalf("%v, %v: got %q, %v", c.n, c.err, path, err)
+		}
 	}
 }

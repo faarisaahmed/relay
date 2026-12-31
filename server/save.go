@@ -17,6 +17,7 @@ import (
 var (
 	errExpired = errors.New("this file has expired on WhatsApp's servers")
 	errSilent  = errors.New("this file has expired; open WhatsApp on your phone and try again")
+	errRefused = errors.New("this file has expired, and your phone couldn't send it again; try later")
 	errLacks   = errors.New("this file has expired, and your phone doesn't have it any more")
 )
 
@@ -100,6 +101,8 @@ func (s *saver) round(ctx context.Context, list []attachment, ask bool) (again [
 			default:
 				if errors.Is(err, errSilent) {
 					silent.Add(1)
+				} else if errors.Is(err, errRefused) { // it did answer
+					silent.Store(0)
 				} else if errors.Is(err, errExpired) {
 					expired.Add(1)
 				}

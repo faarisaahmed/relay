@@ -459,14 +459,28 @@ func (a *App) reupload(ctx context.Context, cli *whatsmeow.Client, r *Row, key [
 	select {
 	case e := <-ch:
 		n, err := whatsmeow.DecryptMediaRetryNotification(e, key)
-		if err != nil || n.GetResult() != waMmsRetry.MediaRetryNotification_SUCCESS {
-			return "", errLacks
-		}
-		return n.GetDirectPath(), nil
+		return a.answer(n, err)
 	case <-ctx.Done():
 	case <-time.After(25 * time.Second):
 	}
 	return "", errSilent
+}
+
+// answer tells a file the phone no longer has from one it couldn't send just now.
+func (a *App) answer(n *waMmsRetry.MediaRetryNotification, err error) (string, error) {
+	why := n.GetResult()
+	switch {
+	case err == nil && why == waMmsRetry.MediaRetryNotification_SUCCESS:
+		return n.GetDirectPath(), nil
+	case errors.Is(err, whatsmeow.ErrMediaNotAvailableOnPhone), err == nil && why == waMmsRetry.MediaRetryNotification_NOT_FOUND:
+		a.log("your phone no longer has a file")
+		return "", errLacks
+	case err != nil:
+		a.log("your phone couldn't send a file: %v", err)
+	default:
+		a.log("your phone couldn't send a file: %s", why)
+	}
+	return "", errRefused
 }
 
 // ---- profile photos ----
