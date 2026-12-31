@@ -27,8 +27,23 @@ U
 
 need() { command -v $1 >/dev/null || { print "Relay needs $1. Install it with: brew install $2"; exit 1; } }
 
+# An old Xcode can't link against newer system files. If the chosen tools can't
+# make a tiny program, use the first installed ones that can.
+tools() {
+  local t=$(mktemp -d) d
+  print 'int main(void){return 0;}' > $t/a.c
+  works() { /usr/bin/clang -framework Security -o $t/a $t/a.c 2>/dev/null; }
+  if ! works; then
+    for d in /Library/Developer/CommandLineTools /Applications/Xcode*.app/Contents/Developer(NOn); do
+      [[ -d $d ]] && DEVELOPER_DIR=$d works && { export DEVELOPER_DIR=$d; rm -rf $t; return; }
+    done
+    rm -rf $t; print "Apple's developer tools on this Mac don't work. Update them in System Settings > General > Software Update, or run: xcode-select --install"; exit 1
+  fi
+  rm -rf $t
+}
+
 build() {
-  need go go; need ffmpeg ffmpeg; need cwebp webp
+  need go go; need ffmpeg ffmpeg; need cwebp webp; tools
   mkdir -p "$DIR/bin"; chmod 700 "$DIR"
   (cd server && CGO_ENABLED=1 go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o "$BIN.new" .)
   mv "$BIN.new" "$BIN"
@@ -112,6 +127,7 @@ case ${1:-} in
   logs) tail -n 60 -f "$DIR/relay.log" ;;
   update)
     cp server/go.mod server/go.mod.old; cp server/go.sum server/go.sum.old
+    tools
     if (cd server && go get go.mau.fi/whatsmeow@latest && go mod tidy && go test -tags sqlite_fts5 .); then
       rm server/go.mod.old server/go.sum.old; build; start
     else
