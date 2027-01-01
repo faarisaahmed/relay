@@ -105,7 +105,7 @@ check() {
   if grep -q '"apns"' "$DATA/config.json" 2>/dev/null; then ok "Notifications are set up"; else fix "No notifications while the app is closed. See ./relay.sh push"; fi
   local free=$(df -g "$HOME" | awk 'NR==2{print $4}')
   if (( free > 5 )); then ok "$free GB free"; else fix "Only $free GB free"; fi
-  local b=($DATA/backups/relay-*.db(NOm))
+  local b=($DATA/backups/relay-*.db(NOn))
   if (( $#b )); then ok "Newest backup: ${${b[1]:t:r}#relay-}"; else tip "No backup yet. The first is made a minute after Relay starts"; fi
   (( bad )) && print "Fix the lines above to rely on this Mac." || print "This Mac is ready."
 }
