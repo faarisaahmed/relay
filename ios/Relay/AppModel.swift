@@ -647,7 +647,7 @@ extension AppModel {
             var q = SendRequest(chat: chat)
             if i == 0 && !caption.isEmpty { q.text = caption }
             q.kind = d.kind; q.name = d.name; q.mime = d.mime
-            var m = Message(id: q.id, chat: chat, sender: me, ts: 0, kind: d.kind, status: Status.pending, seq: 0)
+            var m = Message(id: q.id, chat: chat, sender: me, ts: 0, kind: d.shown, status: Status.pending, seq: 0)
             m.media = d.media
             send(q, preview: m, file: d.url)
         }

@@ -543,6 +543,26 @@ extension Flow {
         let h: Gifs? = try? await app.api?.get("gifs", ["q": "hi"])
         check("GIF search", g?.ready == false && h?.ready == true && h?.list?.isEmpty == false)
 
+        // A GIF from Photos leaves as a silent video that plays like one.
+        func sample(_ n: Int) -> Data {
+            let d = NSMutableData(), o = CGImageDestinationCreateWithData(d, "com.compuserve.gif" as CFString, n, nil)!
+            for i in 0..<n {
+                let p = UIGraphicsImageRenderer(size: CGSize(width: 101, height: 75), format: { $0.scale = 1; return $0 }(UIGraphicsImageRendererFormat())).image { c in UIColor(hue: CGFloat(i) / 8, saturation: 1, brightness: 1, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 101, height: 75)) }
+                CGImageDestinationAddImage(o, p.cgImage!, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+            }
+            CGImageDestinationFinalize(o)
+            return d as Data
+        }
+        let moving = await Prepare.gif(sample(8), app.files), still = await Prepare.gif(sample(1), app.files)
+        let long = moving == nil ? 0 : (try? await AVURLAsset(url: moving!.url).load(.duration).seconds) ?? 0
+        check("GIF from Photos", moving?.kind == "gif" && moving?.shown == "video" && moving?.media.gif == true && moving?.size == CGSize(width: 100, height: 74) && abs(long - 1.6) < 0.1 && still == nil)
+        if let moving {
+            app.send([moving], caption: "", to: "15550100006@s.whatsapp.net")
+            var sent: Message?
+            for _ in 0..<50 where sent == nil { await Preview.wait(0.2); let l: [Message]? = try? await app.api?.get("messages", ["chat": "15550100006@s.whatsapp.net"]); sent = l?.first { $0.mine && $0.kind == "video" && $0.status > Status.pending } }
+            check("and is sent as one", sent?.media?.gif == true)
+        }
+
         // Broadcasts go out one by one, to private chats.
         let to = ["15550100001@s.whatsapp.net", "15550100002@s.whatsapp.net"]
         let b = Broadcast(name: "Test", people: to)

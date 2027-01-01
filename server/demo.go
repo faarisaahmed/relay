@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"fmt"
 	"image"
@@ -20,6 +21,11 @@ import (
 // tried and tested without touching a real account.
 
 const demoMe = "15550000001@s.whatsapp.net"
+
+// A ball going round, for a GIF.
+//
+//go:embed demo.mp4
+var demoGIF []byte
 
 func demoPhoto(hue float64, w, h int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -67,6 +73,11 @@ func (a *App) startDemo() {
 		m := add(t, chat, from, ago, Message{Kind: "image", Text: caption, Media: &Media{Mime: "image/jpeg", Size: int64(len(full)), W: w, H: h, Thumb: toJPEG(shrink(img, 72), 55)}})
 		_ = writeFile(a.mediaBase(chat, m.ID), full)
 		return m
+	}
+	gif := func(t *Tx, chat, from string, ago time.Duration) {
+		img, _, _ := image.Decode(bytes.NewReader(demoPhoto(2.6, 320, 240)))
+		m := add(t, chat, from, ago, Message{Kind: "video", Media: &Media{Mime: "video/mp4", Size: int64(len(demoGIF)), W: 320, H: 240, Duration: 1, Gif: true, Thumb: toJPEG(shrink(img, 72), 55)}})
+		_ = writeFile(a.mediaBase(chat, m.ID), demoGIF)
 	}
 	min, hr, day := time.Minute, time.Hour, 24*time.Hour
 	hike := "120363000000000001@g.us"
@@ -160,6 +171,7 @@ func (a *App) startDemo() {
 			add(t, p(i), demoMe, time.Duration(i)*day+hr, Message{Text: "Hey, how's it going?"})
 			add(t, p(i), pick(i%3 == 0, demoMe, p(i)), time.Duration(i)*day, Message{Text: texts[i], Status: pick(i%3 == 0, StatusDelivered, StatusSent)})
 		}
+		gif(t, p(4), p(4), 4*day+30*min)
 		t.Chat(p(5)).MutedUntil = -1
 		t.Chat(p(11)).Archived = true
 		for i, ch := range []struct{ name, posts string }{{"Harbour Weather", "High tide 14:20, light winds all day|Sea fog clears by ten. A good one for the ridge ⛅️|Storm watch from Thursday night"}, {"Tiny Recipes", "Five-minute flatbread: flour, yoghurt, salt. That's it.|Reader favourite: miso butter corn 🌽"}} {

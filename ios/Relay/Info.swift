@@ -255,10 +255,10 @@ struct Gallery: View {
         var body: some View {
             Theme.chip.aspectRatio(1, contentMode: .fit)
                 .overlay { if let i = image ?? app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: i).resizable().scaledToFill().allowsHitTesting(false) } }
-                .overlay(alignment: .bottomLeading) { if m.kind == "video" { Label(Clock.length(m.media?.duration ?? 0), systemImage: "video.fill").font(.caption2).foregroundStyle(.white).padding(5).shadow(radius: 2) } }
+                .overlay(alignment: .bottomLeading) { if m.kind == "video" { Label(m.media?.gif ?? false ? "GIF" : Clock.length(m.media?.duration ?? 0), systemImage: m.media?.gif ?? false ? "sparkles" : "video.fill").font(.caption2).foregroundStyle(.white).padding(5).shadow(radius: 2) } }
                 .clipped().contentShape(Rectangle())
                 .task { if m.kind == "image" { image = try? await app.files.image(m, side: 400, app.api) } }
-                .accessibilityLabel(m.kind == "video" ? "Video" : "Photo")
+                .accessibilityLabel(m.media?.gif ?? false ? "GIF" : m.kind == "video" ? "Video" : "Photo")
         }
     }
 }

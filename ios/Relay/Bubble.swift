@@ -328,7 +328,10 @@ struct VisualView: View {
     @EnvironmentObject var app: AppModel
     @State private var image: UIImage?
     @State private var wanted = false
-    private var waiting: Bool { !video && !wanted && image == nil && !m.mine && !app.files.has(m) && Saver.shared.holdsBack }
+    @State private var clip: URL?
+    private var gif: Bool { m.media?.gif ?? false }
+    private var loops: Bool { gif && Loop.allowed }
+    private var waiting: Bool { (!video || loops) && !wanted && image == nil && clip == nil && !m.mine && !app.files.has(m) && Saver.shared.holdsBack }
     @State private var failed = false
 
     private var size: CGSize { Self.size(m) }
@@ -348,28 +351,30 @@ struct VisualView: View {
             // The blurred one stays underneath, so the sharp one fades in over it.
             if let t = app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: t).resizable().scaledToFill().blur(radius: 7) }
             if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") { Image(uiImage: i).resizable().scaledToFill().transition(.opacity) }
+            if let clip, loops { Loop(url: clip) }
             if let p = app.uploads[m.id] {
                 ProgressView(value: p).progressViewStyle(.circular).tint(.white).padding(12).background(.black.opacity(0.45), in: Circle())
-            } else if video {
+            } else if video && !loops {
                 Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).padding(15).background(.black.opacity(0.45), in: Circle())
             } else if failed {
                 Label("Tap to load", systemImage: "arrow.down.circle").font(.footnote.weight(.medium)).foregroundStyle(.white).padding(9).background(.black.opacity(0.5), in: Capsule())
             }
         }
         .frame(width: size.width, height: size.height)
-        .overlay(alignment: .bottomLeading) { if video, let d = m.media?.duration, d > 0 { Text(m.media?.gif ?? false ? "GIF" : Clock.length(d)).font(.caption2).foregroundStyle(.white).padding(7).shadow(radius: 2) } }
+        .overlay(alignment: .bottomLeading) { if video, clip == nil, gif || m.media?.duration ?? 0 > 0 { Text(gif ? "GIF" : Clock.length(m.media?.duration ?? 0)).font(.caption2).foregroundStyle(.white).padding(7).shadow(radius: 2) } }
         .overlay(alignment: .bottomTrailing) { if m.body.isEmpty { Meta(m: m, light: true).padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.35), in: Capsule()).padding(5) } }
         .clipShape(RoundedRectangle(cornerRadius: m.kind == "ptv" ? 105 : 13))
         .contentShape(Rectangle())
         .overlay { if waiting { Image(systemName: "arrow.down").font(.headline).foregroundStyle(.white).frame(width: 46, height: 46).background(.black.opacity(0.5), in: Circle()).allowsHitTesting(false) } }
         .onTapGesture { if waiting { wanted = true; Task { await load() } } else if failed { failed = false; Task { await load() } } else { open(m) } }
         .task(id: m.id) { await load() }
-        .accessibilityLabel(video ? "Video" : "Photo").accessibilityAddTraits(.isButton)
+        .accessibilityLabel(gif ? "GIF" : video ? "Video" : "Photo").accessibilityAddTraits(.isButton)
     }
 
     private func load() async {
-        guard !video, image == nil else { return }
         if waiting { return }
+        if loops, clip == nil { do { clip = try await app.files.file(m, app.api) } catch is CancellationError {} catch { failed = true } }
+        guard !video, image == nil else { return }
         do {
             let here = app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") != nil, i = try await app.files.image(m, side: side, app.api)
             if here { image = i } else { withAnimation(.easeOut(duration: 0.25)) { image = i } }

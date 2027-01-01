@@ -112,10 +112,11 @@ struct VideoPage: View {
     let showing: Bool
     @EnvironmentObject var app: AppModel
     @State private var player: AVPlayer?
+    @State private var clip: URL?
     @State private var error: String?
     var body: some View {
         ZStack {
-            if let player { VideoPlayer(player: player) } else {
+            if let clip { Loop(url: clip, fill: false).ignoresSafeArea() } else if let player { VideoPlayer(player: player) } else {
                 if let t = app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: t).resizable().scaledToFit().blur(radius: 8) }
                 if let error { Text(error).foregroundStyle(.white).padding() } else { ProgressView().tint(.white).controlSize(.large) }
             }
@@ -123,6 +124,7 @@ struct VideoPage: View {
         .task {
             do {
                 let u = try await app.files.file(m, app.api)
+                if m.media?.gif ?? false { clip = u; return }
                 try? AVAudioSession.sharedInstance().setCategory(.playback)
                 let p = AVPlayer(url: u)
                 player = p

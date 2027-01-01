@@ -143,7 +143,9 @@ func (a *App) Send(ctx context.Context, q *SendReq) (*Message, error) {
 	a.update(false, func(t *Tx) {
 		row := &Row{Msg: out, SenderRaw: a.me(), ChatRaw: to.String(), Raw: raw}
 		if old := t.Get(q.Chat, q.ID); old != nil {
-			out.TS = old.Msg.TS
+			if q.Chat != statusChat { // a status counts from when it's really out
+				out.TS = old.Msg.TS
+			}
 			t.Save(row)
 			return
 		}
@@ -163,7 +165,7 @@ func (a *App) Send(ctx context.Context, q *SendReq) (*Message, error) {
 		msg, err = a.asReply(ctx, cli, q.Chat, msg)
 	}
 	if err == nil {
-		_, err = cli.SendMessage(ctx, to, msg, extra)
+		err = a.post(ctx, cli, to, msg, extra)
 	}
 	a.update(false, func(t *Tx) {
 		if r := t.Get(q.Chat, q.ID); r != nil {
@@ -518,7 +520,7 @@ func (a *App) Delete(ctx context.Context, chat, id string, everyone bool) error 
 			if !r.Msg.FromMe {
 				sender = r.sender()
 			}
-			_, err = cli.SendMessage(ctx, jid, cli.BuildRevoke(jid, sender, id))
+			err = a.post(ctx, cli, jid, cli.BuildRevoke(jid, sender, id), whatsmeow.SendRequestExtra{})
 		} else {
 			who := "0"
 			if jid.Server == types.GroupServer && !r.Msg.FromMe {

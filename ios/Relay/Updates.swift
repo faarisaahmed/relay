@@ -76,7 +76,7 @@ struct UpdatesView: View {
                 Button { watching = Who(id: app.me, items: mine) } label: {
                     HStack(spacing: 13) {
                         face.overlay(Circle().stroke(last.status == Status.failed ? .red : Theme.accent, lineWidth: 2.5))
-                        VStack(alignment: .leading) { Text("My status").font(.body.weight(.semibold)); Text(last.status == Status.failed ? "Not sent. Open it to delete it, then try again." : last.status == Status.pending ? "Sending…" : "\(Clock.full(last.date)) · \(mine.count)").font(.subheadline).foregroundStyle(Theme.faint) }
+                        VStack(alignment: .leading) { Text("My status").font(.body.weight(.semibold)); Text(last.status == Status.failed ? "Not sent. Open it to try again." : last.status == Status.pending ? "Sending…" : "\(Clock.full(last.date)) · \(mine.count)").font(.subheadline).foregroundStyle(Theme.faint) }
                         Spacer()
                     }.contentShape(Rectangle())
                 }
@@ -289,7 +289,7 @@ struct StatusView: View {
                 if m.kind != "text" && !m.body.isEmpty { Text(m.body).multilineTextAlignment(.center).padding(10).background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10)) }
                 if m.mine {
                     HStack {
-                        Button { info = m } label: { Label("Seen by", systemImage: "eye").padding(.horizontal, 18).padding(.vertical, 11).background(.black.opacity(0.4), in: Capsule()) }
+                        Button { if m.status == Status.failed { app.retry(m); dismiss() } else { info = m } } label: { Label(m.status == Status.failed ? "Try again" : "Seen by", systemImage: m.status == Status.failed ? "arrow.clockwise" : "eye").padding(.horizontal, 18).padding(.vertical, 11).background(.black.opacity(0.4), in: Capsule()) }
                         Spacer()
                         Button { deleting = true } label: { Image(systemName: "trash").frame(width: 44, height: 44).background(.black.opacity(0.4), in: Circle()) }.accessibilityLabel("Delete this status")
                     }

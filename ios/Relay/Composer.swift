@@ -20,8 +20,10 @@ struct Draft: Identifiable {
 
 extension Draft {
     var media: Media {
-        Media(mime: mime, size: (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), w: Int(size.width), h: Int(size.height), duration: seconds, file: name, thumb: thumb?.preparingThumbnail(of: CGSize(width: 80, height: 80 * max(size.height, 1) / max(size.width, 1)))?.jpegData(compressionQuality: 0.5))
+        Media(mime: mime, size: (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), w: Int(size.width), h: Int(size.height), duration: seconds, file: name, thumb: thumb?.preparingThumbnail(of: CGSize(width: 80, height: 80 * max(size.height, 1) / max(size.width, 1)))?.jpegData(compressionQuality: 0.5), gif: kind == "gif" ? true : nil)
     }
+    /// What kind of message it makes: GIFs are videos that play by themselves.
+    var shown: String { kind == "gif" ? "video" : kind }
 }
 
 struct Composer: View {
@@ -289,7 +291,7 @@ struct Composer: View {
             q.kind = d.kind; q.name = d.name; q.mime = d.mime
             if once { q.once = true }
             if let at { q.at = Int64(at.timeIntervalSince1970 * 1000) + Int64(i) }
-            send(q, kind: d.kind, file: d.url) { $0.media = d.media }
+            send(q, kind: d.shown, file: d.url) { $0.media = d.media }
         }
     }
 
@@ -341,6 +343,10 @@ struct Composer: View {
     }
 
     private func paste() {
+        if let g = UIPasteboard.general.data(forPasteboardType: UTType.gif.identifier) {
+            Task { if let d = await Prepare.gif(g, app.files) { drafts = [d] } else if let d = await Prepare.photo(g, app.files) { drafts = [d] } }
+            return
+        }
         guard let b = UIPasteboard.general.image?.jpegData(compressionQuality: 0.95) else { return }
         Task { if let d = await Prepare.photo(b, app.files) { drafts = [d] } }
     }
@@ -377,7 +383,9 @@ enum Prepare {
         for i in items {
             if i.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                 if let v = try? await i.loadTransferable(type: Movie.self), let d = await video(v.url, files) { out.append(d) }
-            } else if let b = try? await i.loadTransferable(type: Data.self), let d = await photo(b, files) { out.append(d) }
+            } else if let b = try? await i.loadTransferable(type: Data.self) {
+                if let d = await gif(b, files) { out.append(d) } else if let d = await photo(b, files) { out.append(d) }
+            }
         }
         return out
     }
@@ -429,7 +437,7 @@ struct DraftView: View {
             TabView(selection: $at) {
                 ForEach(Array(drafts.enumerated()), id: \.element.id) { i, d in
                     Group {
-                        if let t = d.thumb { Image(uiImage: t).resizable().scaledToFit().overlay { if d.kind == "video" { Image(systemName: "play.circle.fill").font(.system(size: 54)).foregroundStyle(.white.opacity(0.9)) } } } else {
+                        if d.kind == "gif" { Loop(url: d.url, fill: false).aspectRatio(d.size, contentMode: .fit) } else if let t = d.thumb { Image(uiImage: t).resizable().scaledToFit().overlay { if d.kind == "video" { Image(systemName: "play.circle.fill").font(.system(size: 54)).foregroundStyle(.white.opacity(0.9)) } } } else {
                             VStack(spacing: 12) { Image(systemName: d.kind == "audio" ? "waveform" : "doc.fill").font(.system(size: 60)).foregroundStyle(Theme.accent); Text(d.name).font(.headline).multilineTextAlignment(.center) }.padding()
                         }
                     }.tag(i)
