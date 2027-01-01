@@ -111,18 +111,21 @@ final class Cache {
     /// Messages older than `before`, newest first, but only from the part of
     /// the chat known to be complete. `nil` means the Mac must be asked.
     func page(_ chat: String, before: Int64, count: Int) async -> [Message]? {
-        await withCheckedContinuation { k in
-            q.async { [self] in
-                var floor: Int64?
-                run("SELECT ts FROM floors WHERE chat=?", [.t(chat)]) { floor = sqlite3_column_int64($0, 0) }
-                guard let floor else { return k.resume(returning: nil) }
-                var out: [Message] = []
-                run("SELECT doc FROM messages WHERE chat=? AND ts<? AND ts>=? ORDER BY ts DESC LIMIT ?", [.t(chat), .i(before), .i(floor), .i(Int64(count))]) {
-                    if let m: Message = self.doc($0, 0) { out.append(m) }
-                }
-                k.resume(returning: out)
-            }
+        await withCheckedContinuation { k in q.async { [self] in k.resume(returning: read(chat, before, count)) } }
+    }
+
+    /// The newest messages right away, so a chat has its words before it slides in.
+    func first(_ chat: String, count: Int) -> [Message]? { q.sync { read(chat, .max, count) } }
+
+    private func read(_ chat: String, _ before: Int64, _ count: Int) -> [Message]? {
+        var floor: Int64?
+        run("SELECT ts FROM floors WHERE chat=?", [.t(chat)]) { floor = sqlite3_column_int64($0, 0) }
+        guard let floor else { return nil }
+        var out: [Message] = []
+        run("SELECT doc FROM messages WHERE chat=? AND ts<? AND ts>=? ORDER BY ts DESC LIMIT ?", [.t(chat), .i(before), .i(floor), .i(Int64(count))]) {
+            if let m: Message = self.doc($0, 0) { out.append(m) }
         }
+        return out
     }
 
     /// Stores a page from the Mac that joins on to what is already complete.

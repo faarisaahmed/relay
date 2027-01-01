@@ -62,7 +62,7 @@ struct InfoView: View {
     @ViewBuilder private var top: some View {
             Section {
                 VStack(spacing: 8) {
-                    Button { bigPhoto = photo != nil } label: { Group { if let p = photo, Style.shared.prefs.touches[jid]?.photo == nil { Image(uiImage: p).resizable().scaledToFill().frame(width: 116, height: 116).clipShape(Circle()) } else { Avatar(jid: jid, size: 116) } } }.buttonStyle(.plain).accessibilityLabel("Profile photo")
+                    Button { bigPhoto = photo != nil } label: { Group { if let p = photo, Style.shared.prefs.touches[jid]?.photo == nil { Image(uiImage: p).resizable().scaledToFill().frame(width: 116, height: 116).clipShape(Circle()) } else { Avatar(jid: jid, size: 116) } } }.buttonStyle(.press).accessibilityLabel("Profile photo")
                     if canEdit { PhotosPicker(selection: $newPhoto, matching: .images) { Text("Change photo").font(.footnote) }.buttonStyle(.borderless) }
                     HStack { Text(app.title(jid)).font(.title2.weight(.semibold)).multilineTextAlignment(.center); if canEdit { Button { draft = group?.name ?? ""; editing = "name" } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Rename group") } else if !isGroup && jid != app.me { Button { app.push(.look(jid)) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("Change name on this phone") } }
                     if jid.hasSuffix("@lid"), let u = app.contacts[jid]?.push, u.hasPrefix("@") { Text(u).foregroundStyle(Theme.faint).textSelection(.enabled) }
@@ -136,7 +136,7 @@ struct InfoView: View {
     }
 
     @ViewBuilder private var ending: some View {
-            if let gs = person?.groups, !gs.isEmpty { Section("Groups in common") { ForEach(gs, id: \.self) { g in Button { app.push(.chat(g)) } label: { HStack { Avatar(jid: g, size: 34); Text(app.name(g)) } }.buttonStyle(.plain) } } }
+            if let gs = person?.groups, !gs.isEmpty { Section("Groups in common") { ForEach(gs, id: \.self) { g in Button { app.push(.chat(g)) } label: { HStack { Avatar(jid: g, size: 34); Text(app.name(g)) } }.buttonStyle(.line) } } }
             Section {
                 if isGroup { if chat?.readOnly != true || admin { Button(community ? "Leave community" : "Leave group", role: .destructive) { ask = .leave } } } else if jid != app.me { Button(person?.blocked ?? false ? "Unblock" : "Block", role: .destructive) { ask = .block } }
                 if chat != nil, !community { Button("Delete chat", role: .destructive) { ask = .delete } }
@@ -225,7 +225,7 @@ struct Gallery: View {
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(list) { m in
-                        Button { tap(m) } label: { FoundRow(m: m, title: tab == "docs" ? m.media?.file ?? "Document" : m.link?.title ?? app.name(m.sender)).padding(.horizontal).padding(.vertical, 5) }.buttonStyle(.plain).onAppear { if m.id == list.last?.id { Task { await load() } } }
+                        Button { tap(m) } label: { FoundRow(m: m, title: tab == "docs" ? m.media?.file ?? "Document" : m.link?.title ?? app.name(m.sender)).padding(.horizontal).padding(.vertical, 5) }.buttonStyle(.line).onAppear { if m.id == list.last?.id { Task { await load() } } }
                         Divider().padding(.leading)
                     }
                 }

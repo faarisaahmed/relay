@@ -84,7 +84,7 @@ struct VoiceView: View {
                 Group {
                     if player.loading == m.id || app.uploads[m.id] != nil { ProgressView().tint((ink?.onAccent ?? Theme.onAccent)) } else { Image(systemName: on && player.playing ? "pause.fill" : "play.fill").foregroundStyle((ink?.onAccent ?? Theme.onAccent)) }
                 }.frame(width: 40, height: 40).background(tint, in: Circle())
-            }.buttonStyle(.plain).accessibilityLabel(on && player.playing ? "Pause" : "Play voice message")
+            }.buttonStyle(.press).accessibilityLabel(on && player.playing ? "Pause" : "Play voice message")
             VStack(alignment: .leading, spacing: 3) {
                 Wave(bars: m.media?.wave.map(Array.init) ?? [], progress: f).frame(height: 26)
                     .contentShape(Rectangle())
@@ -99,7 +99,7 @@ struct VoiceView: View {
             if on {
                 Button { player.rate = player.rate == 1 ? 1.5 : player.rate == 1.5 ? 2 : 1 } label: {
                     Text(player.rate == 1.5 ? "1.5×" : "\(Int(player.rate))×").font(.caption.weight(.bold)).frame(width: 36, height: 26).background(Color.primary.opacity(0.09), in: Capsule())
-                }.buttonStyle(.plain).accessibilityLabel("Playback speed")
+                }.buttonStyle(.press).accessibilityLabel("Playback speed")
             }
         }.padding(.vertical, 2)
         if let t = words.text[m.id] { Text(t).font(.subheadline).textSelection(.enabled).frame(maxWidth: 250, alignment: .leading) }

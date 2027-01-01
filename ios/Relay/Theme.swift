@@ -276,5 +276,5 @@ extension View {
     /// Gives a settings page the theme's background.
     /// The chosen font for a page: pages that slide up don't get it from the one below.
     func lettered() -> some View { font(Theme.base).fontDesign(Theme.menus) }
-    func themed() -> some View { lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.canvas)) }
+    func themed() -> some View { lettered().ground(Theme.canvas) }
 }

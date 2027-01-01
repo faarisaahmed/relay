@@ -121,6 +121,7 @@ struct SettingsView: View {
                 NavigationLink { LookView() } label: { Label("Look and themes", systemImage: "paintbrush").tile() }
                 NavigationLink { FontView() } label: { LabeledContent { Text(Fonts.title(Style.shared.look.font)) } label: { Label("Font", systemImage: "textformat").tile() } }
                 NavigationLink { MenuSettings() } label: { Label("Bottom menu", systemImage: "dock.rectangle").tile() }
+                NavigationLink { WidgetSettings() } label: { Label("Widgets", systemImage: "square.grid.2x2").tile() }
                 NavigationLink { NicknamesView() } label: { Label("Nicknames", systemImage: "person.text.rectangle").tile() }
                 NavigationLink { ListSettings() } label: { Label("Chat list", systemImage: "list.bullet").tile() }
                 NavigationLink { ChattingSettings() } label: { Label("Chatting and gestures", systemImage: "hand.tap").tile() }
@@ -146,7 +147,7 @@ struct SettingsView: View {
                 if app.isLinked && app.state?.demo != true { Button("Unlink WhatsApp", role: .destructive) { ask = "link" } }
             } footer: { Text("Relay \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Bridge \(app.state?.version ?? "–")").font(.footnote) }
         }.listRowBackground(Theme.theirs) }.themed()
-        .header(Style.shared.prefs.label(2)).onAppear { size = app.files.size() }
+        .header(Style.shared.prefs.label(2)).task { let f = app.files; size = await Task.detached { f.size() }.value }
         .confirmationDialog("", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), presenting: ask) { a in
             if a == "pair" { Button("Disconnect", role: .destructive) { app.unpair() } } else { Button("Unlink WhatsApp", role: .destructive) { app.run { try await $0.act("unlink", [:]) } } }
         } message: { a in Text(a == "pair" ? "This removes your chats from this phone. They stay on the Mac." : "This signs the Mac out of WhatsApp and erases its copy of your chats.") }

@@ -191,7 +191,7 @@ struct Composer: View {
     private var snippetList: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(snippets) { s in
-                Button { text = s.text } label: { HStack(spacing: 10) { Text("/" + s.key).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent); Text(s.text).font(.subheadline).foregroundStyle(Theme.faint).lineLimit(1); Spacer() }.padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle()) }.buttonStyle(.plain)
+                Button { text = s.text } label: { HStack(spacing: 10) { Text("/" + s.key).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent); Text(s.text).font(.subheadline).foregroundStyle(Theme.faint).lineLimit(1); Spacer() }.padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle()) }.buttonStyle(.press)
             }
         }.padding(.top, 4)
     }
@@ -206,7 +206,7 @@ struct Composer: View {
     private var mentionList: some View {
         VStack(alignment: .leading, spacing: 0) {
             if offersAll {
-                Button { guard let at = text.lastIndex(of: "@") else { return }; text = String(text[..<at]) + "@all "; toAll = true } label: { HStack { Image(systemName: "person.3.fill").font(.footnote).foregroundStyle(Theme.accent).frame(width: 30, height: 30).background(Theme.accent.opacity(0.14), in: Circle()); Text("all"); Text("Everyone in this group").font(.footnote).foregroundStyle(Theme.faint); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.plain)
+                Button { guard let at = text.lastIndex(of: "@") else { return }; text = String(text[..<at]) + "@all "; toAll = true } label: { HStack { Image(systemName: "person.3.fill").font(.footnote).foregroundStyle(Theme.accent).frame(width: 30, height: 30).background(Theme.accent.opacity(0.14), in: Circle()); Text("all"); Text("Everyone in this group").font(.footnote).foregroundStyle(Theme.faint); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.press)
             }
             ForEach(suggestions) { m in
                 Button {
@@ -214,7 +214,7 @@ struct Composer: View {
                     let n = bareName(m.jid)
                     picked[n] = m.jid
                     text = String(text[..<at]) + "@" + n + " "
-                } label: { HStack { Avatar(jid: m.jid, size: 30); Text(app.name(m.jid)); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.plain)
+                } label: { HStack { Avatar(jid: m.jid, size: 30); Text(app.name(m.jid)); Spacer() }.padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle()) }.buttonStyle(.line)
             }
         }.padding(.top, 4)
     }
@@ -611,7 +611,7 @@ struct Stickers: View {
             ScrollView {
                 if let list, list.isEmpty { Text("Stickers from your chats show up here. You can also make one from a photo.").foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(40) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], spacing: 12) {
-                    ForEach(list ?? []) { m in Button { pick(m); dismiss() } label: { StickerView(m: m, side: 84) }.buttonStyle(.plain) }
+                    ForEach(list ?? []) { m in Button { pick(m); dismiss() } label: { StickerView(m: m, side: 84) }.buttonStyle(.press) }
                 }.padding()
             }
             .navigationTitle("Stickers").navigationBarTitleDisplayMode(.inline)

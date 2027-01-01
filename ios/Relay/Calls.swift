@@ -420,7 +420,7 @@ struct CallBar: View {
             Button { withAnimation(.easeOut(duration: 0.2)) { calls.open = true } } label: {
                 HStack(spacing: 7) { Image(systemName: c.video ? "video.fill" : "phone.fill"); Text(c.chat.isEmpty ? c.title ?? "Group call" : app.name(c.chat)).lineLimit(1); CallTime(c: c) }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Theme.onAccent).padding(.vertical, 9).frame(maxWidth: .infinity).background(Theme.accent)
-            }.buttonStyle(.plain).accessibilityHint("Returns to the call")
+            }.buttonStyle(.press).accessibilityHint("Returns to the call")
         }
     }
 }
@@ -538,7 +538,7 @@ struct CallScreen: View {
                 Image(systemName: icon).font(.system(size: size * 0.36, weight: .medium)).foregroundStyle(on ? Color.black : .white).frame(width: size, height: size).background(color ?? (on ? Color.white : .white.opacity(0.18)), in: Circle())
                 Text(t).font(.caption)
             }
-        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        }.buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

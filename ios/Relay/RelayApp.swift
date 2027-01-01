@@ -9,6 +9,8 @@ struct RelayApp: App {
     @Environment(\.scenePhase) var phase
     @ObservedObject private var shield = Shield.shared
 
+    init() { Glance.go = { AppModel.shared.go($0) } }
+
     var body: some Scene {
         WindowGroup {
             Root().environmentObject(app).tint(Theme.accent).font(Theme.base).fontDesign(Theme.menus)
@@ -17,7 +19,7 @@ struct RelayApp: App {
                 #if PREVIEW
                 .task { await Task { await Preview.run(app) }.value } // its own task, so covering this view doesn't cancel it
                 #endif
-                .onOpenURL { u in if u.isFileURL { app.receive(u) } }
+                .onOpenURL { u in if u.isFileURL { app.receive(u) } else if let p = Glance.Place(u) { app.go(p) } }
                 .sheet(item: $app.shared) { SharedFile(url: $0.url).environmentObject(app) }
                 .sheet(item: $app.invitation) { InviteSheet(ref: $0).environmentObject(app) }
                 .alert("Join this call?", isPresented: Binding(get: { app.joining != nil }, set: { if !$0 { app.joining = nil } }), presenting: app.joining) { l in
@@ -45,28 +47,11 @@ struct RelayApp: App {
 struct Root: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject private var style = Style.shared
-    @ObservedObject private var cover = MenuCover.shared
-    @State private var round = 0 // a new number takes Settings back to its first page
-    private var floating: Bool { style.prefs.menuStyle == "floating" }
-    private var routes: [Int: [Route]] { [0: app.path, 1: app.updates, 3: app.places, 4: app.recents, 5: app.extra[5] ?? [], 6: app.extra[6] ?? []] }
-    private var chatting: Bool { covered(app.tab) }
-    private func covered(_ t: Int) -> Bool { if case .chat = routes[t]?.last { return true }; return t == app.tab && !cover.up.isEmpty }
     var body: some View {
         if !app.paired { PairView() } else {
             VStack(spacing: 0) {
                 CallBar()
-                // Apple's bar always does the layout. For the floating menu it's empty and see-through, with ours on top.
-                TabView(selection: $app.tab) {
-                    ForEach(style.prefs.tabs, id: \.self) { t in
-                        page(t)
-                            .toolbar(covered(t) ? .hidden : .automatic, for: .tabBar) // said here too, or changing the style brings it back inside an open chat
-                            .toolbarBackground(Theme.bar, for: .tabBar).toolbarBackground(floating ? .hidden : .visible, for: .tabBar)
-                            .tabItem { if floating { Text("") } else { Image(systemName: style.prefs.icon(t)).accessibilityLabel(style.prefs.label(t)); if style.prefs.menuLabels { Text(style.prefs.label(t)) } } }.tag(t).badge(floating ? 0 : app.badge(t))
-                    }
-                }
-                .overlay(alignment: .bottom) { if floating && !chatting { FloatingMenu(again: again).ignoresSafeArea(edges: .bottom).transition(.move(edge: .bottom).combined(with: .opacity)) } }
-                .ignoresSafeArea(.keyboard, edges: floating && !chatting ? .bottom : [])
-                .animation(.easeOut(duration: 0.22), value: chatting)
+                TabView(selection: $app.tab) { ForEach(style.prefs.tabs, id: \.self) { t in page(t).toolbar(.hidden, for: .tabBar).tag(t) } }
             }
             .onChange(of: style.prefs.tabs) { if !$0.contains(app.tab) { app.tab = 0 } }
         }
@@ -74,40 +59,29 @@ struct Root: View {
 
     @ViewBuilder private func page(_ t: Int) -> some View {
         switch t {
-        case 0: stack($app.path) { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
-        case 1: stack($app.updates) { UpdatesView() }
-        case 4: stack($app.recents) { CallsView() }
-        case 3: stack($app.places) { CommunitiesView() }
-        case 5: stack(extra(5)) { CatchUpView().header("Catch up") }
-        case 6: stack(extra(6)) { Starred().header("Starred") }
-        default: NavigationStack { SettingsView() }.id(round)
+        case 0: stack(t, $app.path) { if app.state?.wa == "unlinked" && app.list.isEmpty { LinkView() } else { ChatList() } }
+        case 1: stack(t, $app.updates) { UpdatesView() }
+        case 4: stack(t, $app.recents) { CallsView() }
+        case 3: stack(t, $app.places) { CommunitiesView() }
+        case 5: stack(t, extra(5)) { CatchUpView().header("Catch up") }
+        case 6: stack(t, extra(6)) { Starred().header("Starred") }
+        default: NavigationStack { SettingsView().menu(t, again) }
         }
     }
     private func extra(_ t: Int) -> Binding<[Route]> { Binding(get: { app.extra[t] ?? [] }, set: { app.extra[t] = $0 }) }
-    private func stack<V: View>(_ p: Binding<[Route]>, @ViewBuilder _ v: () -> V) -> some View { NavigationStack(path: p) { Group(content: v).navigationDestination(for: Route.self) { Page(route: $0) } } }
-
-    /// Tapping the page you're on goes back to its start, as Apple's bar does.
-    private func again(_ t: Int) {
-        let deep = routes[t]?.isEmpty == false
-        switch t {
-        case 0: app.path = []
-        case 1: app.updates = []
-        case 3: app.places = []
-        case 4: app.recents = []
-        case 2: round += 1
-        default: app.extra[t] = []
-        }
-        if !deep && t != 2 { Self.top() }
+    private func stack<V: View>(_ t: Int, _ p: Binding<[Route]>, @ViewBuilder _ v: () -> V) -> some View {
+        NavigationStack(path: p) { Group(content: v).menu(t, again).navigationDestination(for: Route.self) { Page(route: $0).toolbar(.hidden, for: .tabBar) } }
     }
+
+    /// Tapping the tab you're on goes back to its top. The menu is only on first pages, so nothing can be open here.
+    private func again(_ t: Int) { Self.top() }
     private static func top() {
-        func find(_ v: UIView) -> UIScrollView? {
-            guard !v.isHidden, v.window != nil, v.alpha > 0 else { return nil }
-            if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height, s.bounds.height > 300 { return s }
-            for x in v.subviews.reversed() { if let s = find(x) { return s } }
-            return nil
+        guard let w = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first(where: \.isKeyWindow) else { return }
+        var v = w.hitTest(CGPoint(x: w.bounds.midX, y: w.bounds.midY), with: nil) // whatever list is in the middle of the screen
+        while let x = v {
+            if let s = x as? UIScrollView, s.bounds.height > 300 { s.setContentOffset(CGPoint(x: 0, y: -s.adjustedContentInset.top), animated: true); return }
+            v = x.superview
         }
-        guard let w = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first(where: \.isKeyWindow), let s = find(w) else { return }
-        s.setContentOffset(CGPoint(x: 0, y: -s.adjustedContentInset.top), animated: true)
     }
 }
 

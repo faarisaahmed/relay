@@ -24,7 +24,7 @@ struct GifPicker: View {
                         if let error { Text(error).foregroundStyle(Theme.faint).padding(30) }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
                             ForEach(found?.list ?? []) { g in
-                                Button { send(g) } label: { Moving(g: g).overlay { if busy == g.id { ZStack { Color.black.opacity(0.4); ProgressView().tint(.white) } } } }.buttonStyle(.plain).disabled(busy != nil).accessibilityLabel(g.title ?? "GIF")
+                                Button { send(g) } label: { Moving(g: g).overlay { if busy == g.id { ZStack { Color.black.opacity(0.4); ProgressView().tint(.white) } } } }.buttonStyle(.press).disabled(busy != nil).accessibilityLabel(g.title ?? "GIF")
                             }
                         }.padding(6)
                         Text("Powered by GIPHY").font(.caption.weight(.medium)).foregroundStyle(Theme.faint).padding(.bottom, 12)
@@ -141,7 +141,7 @@ struct BroadcastPage: View {
                 TextField("Message everyone on this list", text: $text, axis: .vertical).lineLimit(1...6).padding(.horizontal, 13).padding(.vertical, 8).background(Theme.theirs, in: RoundedRectangle(cornerRadius: 19))
                 Button { asking = true } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }.disabled(b.people.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("Send")
             }.padding(8).background(Theme.bar)
-        }.tint(Theme.accent).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline).hidesMenu()
+        }.tint(Theme.accent).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Send this to \(b.people.count) people?", isPresented: $asking, titleVisibility: .visible) { Button("Send") { app.broadcast(text.trimmingCharacters(in: .whitespacesAndNewlines), to: b); text = "" } }
             .sheet(isPresented: $picking) { NavigationStack { PeoplePicker(picked: $picked, limit: Self.most, hide: [app.me]).navigationTitle(b.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } }; ToolbarItem(placement: .confirmationAction) { Button("Done") { b.people = picked; picking = false } } } }.environmentObject(app) }
     }

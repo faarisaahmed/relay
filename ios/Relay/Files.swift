@@ -38,7 +38,8 @@ final class Files {
         }
     }
 
-    private func hash(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() }
+    private func hash(_ s: String) -> String { Self.hash(s) }
+    static func hash(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() }
 
     /// The extension matters: players and previews go by it.
     func path(_ m: Message) -> URL {

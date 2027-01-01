@@ -60,6 +60,8 @@ In the app, under Settings:
 - **Font:** iPhone fonts for the whole app or only for chats, with text size and thickness.
 - **Bottom menu:** choose the pages, their order, icons and names, and a normal or floating menu.
 - **Nicknames:** your own name, emoji, color or photo for anyone. Only you see them.
+- **Widgets:** two, four or eight people you pick, one person, a list of chats, an unread count (also for the Lock Screen) and shortcuts. They show names, photos and counts; message text only if you turn it on. Locked chats never appear. Needs iOS 17, and a build from Xcode with a paid developer account.
+- **Colors:** pick one of 12 colors and everything gets a matching shade, in light and dark. Sliders for vibrancy, bubble strength and background tint, or set each color yourself.
 - **Look:** ready-made themes, your own colors for light and dark, wallpapers (patterns or a photo), bubble shape and spacing, 8 app icons. Save themes and share them as a code.
 - **Chat list:** photo size, previews, filters, your own lists of chats, swipe actions.
 - **Chatting and gestures:** quick reactions, double-tap, return key, buttons, tabs.
@@ -129,5 +131,6 @@ If WhatsApp says your iPhone needs an iOS update, take it seriously: old version
     ios/preview.sh /tmp/relay/app                                             # the iPhone app for the simulator, with its checks
     (cd server && go build -tags sqlite_fts5 -o /tmp/relay/relay .)
     ios/check.sh /tmp/relay groups flow,custom updates calls more fourth offline safety   # runs them; needs Xcode
+    ios/taps.sh /tmp/relay                                                     # taps through it like a person would, widgets included
 
 After adding a Swift file, regenerate the project with XcodeGen (`cd ios && xcodegen`).

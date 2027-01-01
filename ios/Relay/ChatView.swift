@@ -62,7 +62,6 @@ struct ChatView: View {
         .background(WallpaperView(w: Style.shared.wallpaper(chat.jid.group)).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bar, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
             if callable { ToolbarItem(placement: .primaryAction) { CallMenu(jid: chat.jid) } }
@@ -238,9 +237,9 @@ struct HoldMenu: View {
         let mine = held.m.reactions?.first { $0.sender == app.me }?.emoji
         return HStack(spacing: 2) {
             ForEach(Array(Style.shared.prefs.quick.enumerated()), id: \.offset) { _, e in
-                Button { chat.react(held.m, e); close() } label: { Text(e).font(.system(size: 27)).frame(width: 42, height: 42).background(mine == e ? Theme.accent.opacity(0.25) : .clear, in: Circle()) }.buttonStyle(.plain)
+                Button { chat.react(held.m, e); close() } label: { Text(e).font(.system(size: 27)).frame(width: 42, height: 42).background(mine == e ? Theme.accent.opacity(0.25) : .clear, in: Circle()) }.buttonStyle(.press)
             }
-            Button { act(.emoji, held.m) } label: { Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(Theme.faint).frame(width: 38, height: 38).background(Theme.chip, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("More reactions")
+            Button { act(.emoji, held.m) } label: { Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(Theme.faint).frame(width: 38, height: 38).background(Theme.chip, in: Circle()) }.buttonStyle(.press).accessibilityLabel("More reactions")
         }.padding(.horizontal, 6).background(Theme.bar, in: Capsule()).shadow(color: .black.opacity(0.15), radius: 10, y: 3)
     }
 
@@ -248,7 +247,7 @@ struct HoldMenu: View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, x in
                 Button { act(x.0, held.m) } label: { HStack { Text(x.1); Spacer(); Image(systemName: x.2) }.padding(.horizontal, 15).frame(height: h).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).foregroundStyle(x.0 == .delete ? Color.red : .primary)
+                    .buttonStyle(.press).foregroundStyle(x.0 == .delete ? Color.red : .primary)
                 if i < items.count - 1 { Divider() }
             }
         }.frame(width: 232).background(Theme.bar, in: RoundedRectangle(cornerRadius: 13)).shadow(color: .black.opacity(0.15), radius: 10, y: 3)
@@ -265,7 +264,7 @@ struct EmojiPicker: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 6) {
-                    ForEach(["🔥", "🎉", "💯", "✅", "👏", "🤝", "💪", "🫶"] + Self.all.filter { !["🔥", "🎉", "💯", "👏", "💪"].contains($0) }, id: \.self) { e in Button { pick(e); dismiss() } label: { Text(e).font(.system(size: 32)) }.buttonStyle(.plain) }
+                    ForEach(["🔥", "🎉", "💯", "✅", "👏", "🤝", "💪", "🫶"] + Self.all.filter { !["🔥", "🎉", "💯", "👏", "💪"].contains($0) }, id: \.self) { e in Button { pick(e); dismiss() } label: { Text(e).font(.system(size: 32)) }.buttonStyle(.press) }
                 }.padding()
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { dismiss() } }
         }.presentationDetents([.medium, .large])
@@ -305,7 +304,7 @@ struct ChatSearch: View {
     @State private var day = Date()
     var body: some View {
         NavigationStack {
-            List(found) { m in Button { dismiss(); chat.go(to: m.id) } label: { FoundRow(m: m, title: app.name(m.sender)) }.buttonStyle(.plain) }
+            List(found) { m in Button { dismiss(); chat.go(to: m.id) } label: { FoundRow(m: m, title: app.name(m.sender)) }.buttonStyle(.line) }
                 .listStyle(.plain).overlay { if found.isEmpty && (q.count > 1 || !kind.isEmpty) { Text("Nothing found").foregroundStyle(Theme.faint) } }
                 .safeAreaInset(edge: .top) { KindChips(kind: $kind).padding(.vertical, 8).background(.bar) }
                 .safeAreaInset(edge: .bottom) { if q.isEmpty && kind.isEmpty { HStack { DatePicker("Go to a day", selection: $day, in: ...Date(), displayedComponents: .date); Button("Go", action: jump).buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }.padding(14).background(Theme.bar) } }
@@ -389,11 +388,11 @@ struct PeoplePicker: View {
         List {
             if !recent.isEmpty { Section("Chats") { ForEach(recent, id: \.self, content: row) } }
             if !people.isEmpty { Section("Contacts") { ForEach(people, id: \.self, content: row) } }
-        }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always))
+        }.listStyle(.plain).lettered().ground(Theme.bar).searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always))
     }
     private func row(_ j: String) -> some View {
         Button { if let i = picked.firstIndex(of: j) { picked.remove(at: i) } else if picked.count < limit { picked.append(j) } else { app.toast = "You can pick up to \(limit)." } } label: {
             HStack { Avatar(jid: j, size: 40); Text(app.title(j)); Spacer(); Image(systemName: picked.contains(j) ? "checkmark.circle.fill" : "circle").foregroundStyle(picked.contains(j) ? Theme.accent : Theme.faint) }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.press)
     }
 }

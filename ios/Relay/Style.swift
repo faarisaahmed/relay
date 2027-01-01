@@ -19,6 +19,7 @@ struct Look: Codable, Equatable {
     var name = "Relay"
     var light = Palette(accent: 0x0F7A5A, canvas: 0xF2EFE8, mine: 0xD8F1E1, theirs: 0xFFFFFF, bar: 0xFBFAF7)
     var dark = Palette(accent: 0x45BE95, canvas: 0x0F1211, mine: 0x15463A, theirs: 0x222726, bar: 0x161A19)
+    var mix: Mix?           // set when one colour was chosen for everything
     var wallpaper = Wallpaper()
     var font = "system"     // system, rounded, serif, mono, or a font family
     var fontPlace = "all"   // all, or chat for messages only
@@ -47,7 +48,7 @@ struct Look: Codable, Equatable {
     func sane() -> Look {
         var l = self
         func fix(_ v: Double, _ r: ClosedRange<Double>) -> Double { v.isFinite ? min(max(v, r.lowerBound), r.upperBound) : r.lowerBound }
-        l.name = String(name.prefix(30)); l.font = String(font.prefix(60))
+        l.mix = mix?.sane(); l.name = String(name.prefix(30)); l.font = String(font.prefix(60))
         l.textScale = fix(textScale, 0.8...1.5); l.corner = fix(corner, 0...24); l.gap = fix(gap, 1...10); l.margin = fix(margin, 16...110); l.listAvatar = fix(listAvatar, 32...64)
         l.listLines = min(max(listLines, 0), 2)
         l.wallpaper.strength = fix(wallpaper.strength, 0...1); l.wallpaper.blur = fix(wallpaper.blur, 0...30); l.wallpaper.fade = fix(wallpaper.fade, 0...0.9)
@@ -57,7 +58,7 @@ struct Look: Codable, Equatable {
     /// Takes the theme's character, but keeps sizes and list layout as they are.
     func applying(_ t: Look) -> Look {
         var l = self
-        l.name = t.name; l.light = t.light; l.dark = t.dark; l.wallpaper = t.wallpaper; l.font = t.font; l.shade = t.shade; l.tone = t.tone; l.spread = t.spread; l.weight = t.weight; l.shape = t.shape; l.corner = t.corner; l.outline = t.outline
+        l.name = t.name; l.light = t.light; l.dark = t.dark; l.mix = t.mix; l.wallpaper = t.wallpaper; l.font = t.font; l.shade = t.shade; l.tone = t.tone; l.spread = t.spread; l.weight = t.weight; l.shape = t.shape; l.corner = t.corner; l.outline = t.outline
         return l
     }
 
@@ -155,6 +156,7 @@ struct Prefs: Codable, Equatable {
     var menuNames: [String: String] = [:]
     var menuStyle = "bar"           // bar or floating
     var menuLabels = true
+    var widgetWords = false // messages in widgets, not just names
     var menuBadges = true
     var searchBar = true            // always above the chats
     var wallpapers: [String: Wallpaper] = [:]
@@ -194,13 +196,16 @@ final class Style: ObservableObject {
         Clock.use(prefs.clock)
     }
 
+    private var face: [String] = []
     private func changed() {
         version += 1
         Theme.use(look)
         Theme.tints = prefs.touches.compactMapValues(\.color)
         Clock.use(prefs.clock)
-        DispatchQueue.main.async { Theme.bars(live: true) }
+        let f = [look.font, look.fontPlace, look.weight]
+        if f != face { face = f; DispatchQueue.main.async { Theme.bars(live: true) } } // walks every view, so not for each step of a colour slider
         AppModel.shared.objectWillChange.send() // nearly every view watches the app model
+        Glances.touch()
         pending?.cancel()
         pending = Task { try? await Task.sleep(nanoseconds: 300_000_000); if !Task.isCancelled { save() } }
     }

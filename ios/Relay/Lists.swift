@@ -5,7 +5,7 @@ struct ConnectionBar: View {
     @EnvironmentObject var app: AppModel
     @State private var slow = false
     var body: some View {
-        VStack(spacing: 0) { bar }.frame(maxWidth: .infinity).task(id: app.connection) {
+        VStack(spacing: 0) { bar.transition(.move(edge: .top).combined(with: .opacity)) }.frame(maxWidth: .infinity).clipped().animation(.easeInOut(duration: 0.25), value: text).task(id: app.connection) {
             slow = false
             guard app.connection == .connecting else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000) // a normal connection needs no banner
@@ -41,7 +41,6 @@ struct ChatList: View {
     @State private var filter = "All"
     @State private var found: [Message] = []
     @State private var kind = ""
-    @State private var composing = false
     @State private var deleting: Chat?
 
     private var prefs: Prefs { Style.shared.prefs }
@@ -65,7 +64,7 @@ struct ChatList: View {
             List {
                 if q.isEmpty && kind.isEmpty { SearchStart(kind: $kind); browse } else { results }
             }
-            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Style.shared.look.cards ? Theme.canvas : Theme.bar))
+            .listStyle(.plain).lettered().ground(Style.shared.look.cards ? Theme.canvas : Theme.bar)
         }
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: prefs.searchBar ? .always : .automatic), prompt: "Search chats and messages")
         .task(id: q + "|" + kind) {
@@ -77,9 +76,9 @@ struct ChatList: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) { Button { app.push(.catchup) } label: { Image(systemName: "checklist") }.accessibilityLabel("Catch up") }
             ToolbarItem(placement: .primaryAction) { Menu { Button { app.push(.starred) } label: { Label("Starred messages", systemImage: "star") }; Button { app.list.filter(\.hasUnread).forEach { app.markRead($0.jid) } } label: { Label("Mark all as read", systemImage: "envelope.open") }.disabled(!app.list.contains(where: \.hasUnread)) } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More") }
-            ToolbarItem(placement: .primaryAction) { Button { composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat") }
+            ToolbarItem(placement: .primaryAction) { Button { app.composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat") }
         }
-        .sheet(isPresented: $composing) { NewChat().environmentObject(app) }
+        .sheet(isPresented: $app.composing) { NewChat().environmentObject(app) }
         .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { c in
             Button("Delete chat", role: .destructive) { app.set(c, "delete", 1) }
         } message: { _ in Text("It's removed from all your devices.") }
@@ -90,19 +89,21 @@ struct ChatList: View {
             ForEach(chips, id: \.id) { f, title in
                 Button { withAnimation(.easeOut(duration: 0.15)) { filter = f } } label: {
                     Text(title).font(.subheadline.weight(.medium)).foregroundStyle(filter == f ? Theme.onAccent : .primary).padding(.horizontal, 14).padding(.vertical, 6).background(filter == f ? Theme.accent : Theme.chip, in: Pill(look: Style.shared.look))
-                }.buttonStyle(.plain).accessibilityAddTraits(filter == f ? .isSelected : [])
+                }.buttonStyle(.press).accessibilityAddTraits(filter == f ? .isSelected : [])
             }
         }.padding(.horizontal, 14) }.listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)).listRowSeparator(.hidden).listRowBackground(Color.clear)
             .onChange(of: chips.map(\.id)) { if !$0.contains(filter) { filter = "All" } } }
         if filter == "All" && prefs.archivedRow && !app.archived.isEmpty {
             Button { app.push(.archived) } label: {
                 HStack(spacing: 13) { Image(systemName: "archivebox").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Archived").font(.body.weight(.medium)); Spacer(); Text("\(app.archived.count)").font(.footnote).foregroundStyle(Theme.faint) }
-            }.listRowBackground(Color.clear)
+            }.buttonStyle(.line).listRowInsets(EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14)).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         if filter == "All" && !app.hidden.isEmpty {
-            Button { app.push(.locked) } label: { HStack(spacing: 13) { Image(systemName: "lock").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Locked chats").font(.body.weight(.medium)); Spacer(); if app.hidden.contains(where: \.hasUnread) { Circle().fill(Theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread") } } }.listRowBackground(Color.clear)
+            Button { app.push(.locked) } label: { HStack(spacing: 13) { Image(systemName: "lock").foregroundStyle(Theme.faint).frame(width: Style.shared.look.listAvatar); Text("Locked chats").font(.body.weight(.medium)); Spacer(); if app.hidden.contains(where: \.hasUnread) { Circle().fill(Theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread") } } }.buttonStyle(.line).listRowInsets(EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14)).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-        if shown.isEmpty {
+        if app.fresh && app.list.isEmpty {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 80).listRowSeparator(.hidden).listRowBackground(Color.clear)
+        } else if shown.isEmpty {
             Text(filter.hasPrefix("list:") ? "Hold a chat to add it to this list." : filter == "Unread" ? "You're all caught up." : app.state?.wa == "connected" ? "Your chats will appear here." : "No chats yet.").foregroundStyle(Theme.faint).frame(maxWidth: .infinity).padding(.top, 60).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         ForEach(shown) { c in ChatLink(c: c, deleting: $deleting) }
@@ -113,10 +114,10 @@ struct ChatList: View {
         let chats = (app.list + app.archived + app.channels).filter { app.title($0.jid).localizedCaseInsensitiveContains(q) }
         let people = app.contacts.values.filter { app.chats[$0.jid] == nil && $0.name != nil && ($0.name!.localizedCaseInsensitiveContains(q) || app.name($0.jid).localizedCaseInsensitiveContains(q)) && !$0.jid.hasSuffix("@lid") }.sorted { $0.name! < $1.name! }.prefix(20)
         if kind.isEmpty && !chats.isEmpty { Section("Chats") { ForEach(chats) { ChatLink(c: $0, deleting: $deleting) } } }
-        if kind.isEmpty && !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.push(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(app.name(p.jid)) } }.buttonStyle(.plain).listRowBackground(Color.clear) } } }
+        if kind.isEmpty && !people.isEmpty { Section("Contacts") { ForEach(people, id: \.jid) { p in Button { app.push(.chat(p.jid)) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(app.name(p.jid)) } }.buttonStyle(.line).listRowBackground(Color.clear) } } }
         if !found.isEmpty {
             Section("Messages") {
-                ForEach(found, id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: app.title(m.chat)) }.buttonStyle(.plain).listRowBackground(Color.clear) }
+                ForEach(found, id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: app.title(m.chat)) }.buttonStyle(.line).listRowBackground(Color.clear) }
             }
         }
         if (!kind.isEmpty || chats.isEmpty && people.isEmpty) && found.isEmpty { Text("Nothing found").foregroundStyle(Theme.faint).listRowBackground(Color.clear) }
@@ -131,7 +132,7 @@ struct ChatLink: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         Button { app.push(.chat(c.jid)) } label: { ChatRow(c: c, title: c.isNews ? app.name(c.jid) : app.title(c.jid), parent: c.isNews ? "Announcements" : c.parent.flatMap { app.chats[$0] == nil ? nil : app.name($0) }, line: line, typing: app.typing[c.jid] != nil, draft: Drafts.get(c.jid) != nil, look: Style.shared.version).equatable() }
-            .buttonStyle(.plain).listRowInsets(cards ? EdgeInsets(top: 14, leading: 24, bottom: 14, trailing: 24) : EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+            .buttonStyle(.press).listRowInsets(cards ? EdgeInsets(top: 14, leading: 24, bottom: 14, trailing: 24) : EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             .listRowBackground(Group { if cards { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.theirs).overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(c.isPinned ? Theme.accent.opacity(0.45) : .clear)).padding(.horizontal, 12).padding(.vertical, 4) } else { c.isPinned ? Theme.chip.opacity(0.35) : Color.clear } })
             .listRowSeparator(Style.shared.look.dividers && !cards ? .automatic : .hidden)
             .swipeActions(edge: .leading, allowsFullSwipe: true) { swipes(allowed(Style.shared.prefs.swipeRight)) }
@@ -243,7 +244,7 @@ struct Archived: View {
     @EnvironmentObject var app: AppModel
     @State private var deleting: Chat?
     var body: some View {
-        List(app.archived) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Archived").navigationBarTitleDisplayMode(.inline)
+        List(app.archived) { ChatLink(c: $0, deleting: $deleting) }.listStyle(.plain).lettered().ground(Theme.bar).navigationTitle("Archived").navigationBarTitleDisplayMode(.inline)
             .overlay { if app.archived.isEmpty { Text("No archived chats").foregroundStyle(Theme.faint) } }
             .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { c in Button("Delete chat", role: .destructive) { app.set(c, "delete", 1) } }
     }
@@ -274,8 +275,8 @@ struct Starred: View {
     @EnvironmentObject var app: AppModel
     @State private var list: [Message]?
     var body: some View {
-        List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.plain).listRowBackground(Color.clear) }
-            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
+        List(list ?? [], id: \.key) { m in Button { app.jumpTo = m.id; app.push(.chat(m.chat)) } label: { FoundRow(m: m, title: "\(app.name(m.sender)) · \(app.title(m.chat))") }.buttonStyle(.line).listRowBackground(Color.clear) }
+            .listStyle(.plain).lettered().ground(Theme.bar).navigationTitle("Starred").navigationBarTitleDisplayMode(.inline)
             .overlay { if let list, list.isEmpty { Text("Hold a message and tap Star to keep it here.").foregroundStyle(Theme.faint) } }
             .task { do { let l: [Message]? = try await app.api?.get("starred"); list = l?.filter { app.chats[$0.chat.group]?.isPrivate != true } } catch is CancellationError {} catch { app.toast = error.localizedDescription } }
     }
@@ -305,9 +306,9 @@ struct NewChat: View {
                 if isUsername { Button { find("") } label: { HStack { Label("Find @\(handle)", systemImage: "at"); if busy { Spacer(); ProgressView() } } } }
                 if q.filter(\.isNumber).count > 6 && !isUsername { Button { lookup() } label: { HStack { Label("Message \(q)", systemImage: "phone"); if busy { Spacer(); ProgressView() } } } }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                ForEach(people, id: \.jid) { p in Button { go(p.jid) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(app.name(p.jid)) } }.buttonStyle(.plain) }
+                ForEach(people, id: \.jid) { p in Button { go(p.jid) } label: { HStack { Avatar(jid: p.jid, size: 40); Text(app.name(p.jid)) } }.buttonStyle(.line) }
                 }.listRowBackground(Color.clear)
-            }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar))
+            }.listStyle(.plain).lettered().ground(Theme.bar)
                 .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, number or @username").textInputAutocapitalization(.never)
                 .sheet(isPresented: $scanning) { NavigationStack { Scanner { s in scanning = false; opened(s) }.ignoresSafeArea().navigationTitle("Scan a contact code").navigationBarTitleDisplayMode(.inline).toolbar { Button("Cancel") { scanning = false } } } }
                 .alert("@\(handle) uses a key", isPresented: $asking) { TextField("Key", text: $key).textInputAutocapitalization(.characters); Button("Continue") { find(key) }; Button("Cancel", role: .cancel) {} } message: { Text("Ask them for the short code people need to write to them.") }

@@ -17,7 +17,8 @@ targets:
   Relay:
     type: application
     platform: iOS
-    sources: [Relay]
+    sources: [Relay, Shared]
+    dependencies: [{ target: Widgets }]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RELAY_BUNDLE_ID)
@@ -29,6 +30,7 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Relay
+        RelayGroup: group.$(RELAY_BUNDLE_ID)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -52,8 +54,42 @@ targets:
         NSLocationAlwaysAndWhenInUseUsageDescription: Tell someone when you arrive, or keep them posted on the way, after you ask for it in a chat.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your chats.
         NSFaceIDUsageDescription: Unlock your chats.
+  # Home and Lock Screen widgets. They read one small file the app writes.
+  Widgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Widgets, Shared]
+    settings:
+      base:
+        PRODUCT_NAME: RelayWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(RELAY_BUNDLE_ID).widgets
+        DEVELOPMENT_TEAM: $(RELAY_TEAM_ID)
+        CODE_SIGN_ENTITLEMENTS: Widgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Relay
+        RelayGroup: group.$(RELAY_BUNDLE_ID)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+  # Taps through the app like a person would. Run by taps.sh.
+  Taps:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Taps]
+    dependencies: [{ target: Relay }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RELAY_BUNDLE_ID).taps
+        DEVELOPMENT_TEAM: $(RELAY_TEAM_ID)
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Relay:
-    build: { targets: { Relay: all } }
+    build: { targets: { Relay: all, Taps: [test] } }
     run: { config: Debug }
+    test: { config: Debug, targets: [Taps] }
     archive: { config: Release }

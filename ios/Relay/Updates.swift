@@ -36,7 +36,7 @@ struct UpdatesView: View {
                     Button { following = true } label: { Label("Follow a channel", systemImage: "plus") }.listRowBackground(Color.clear)
                 } header: { Text("Channels") }
             }
-            .listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).refreshable { await load() }
+            .listStyle(.plain).lettered().ground(Theme.bar).refreshable { await load() }
         }
         .header("Updates")
         .toolbar { ToolbarItem(placement: .primaryAction) { if busy { ProgressView() } else { add { Image(systemName: "plus") } } } }
@@ -99,7 +99,7 @@ struct UpdatesView: View {
                 VStack(alignment: .leading) { Text(app.name(w.id)).font(.body.weight(.semibold)); Text("\(Clock.full(w.items.last!.date)) · \(w.items.count)").font(.subheadline).foregroundStyle(Theme.faint) }
                 Spacer()
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain).listRowBackground(Color.clear)
+        }.buttonStyle(.press).listRowBackground(Color.clear)
     }
 
     private func load() async { if let l: [Message] = try? await app.api?.get("status") { all = l } else if all == nil { all = [] } }

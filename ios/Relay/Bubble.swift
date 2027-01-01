@@ -24,7 +24,8 @@ struct RowView: View {
         case .day(let s): pill(s).padding(.vertical, 8)
         case .unread(let n):
             Text(n == 1 ? "1 unread message" : "\(n) unread messages").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
-                .padding(.horizontal, 14).padding(.vertical, 6).background(Theme.bar, in: Capsule()).frame(maxWidth: .infinity).padding(.vertical, 2).background(Theme.accent.opacity(0.12)).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, 6).background(Theme.bar, in: Capsule()).frame(maxWidth: .infinity)
+                .background { Rectangle().fill(Theme.accent.opacity(0.28)).frame(height: 1).padding(.horizontal, 14) }.padding(.vertical, 9)
         case .message(let m) where m.kind == "system":
             pill(app.systemText(m.body)).padding(.vertical, 4)
         case .message(let m): bubble(m)
@@ -41,7 +42,7 @@ struct RowView: View {
                     Bubble(m: m, row: row, chat: chat, right: right, album: album, open: open)
                     if let c = m.counts { if !c.isEmpty { counts(c).padding(.top, -5).padding(.horizontal, 8) } } else if let r = album.isEmpty ? m.reactions : album.flatMap({ $0.reactions ?? [] }), !r.isEmpty { reactions(r).padding(.top, -5).padding(.horizontal, 8).onTapGesture { chat?.reactors = m } }
                     if row.news, !m.isRevoked, m.seq > 0 {
-                        Button { chat?.answer(m) } label: { (Text(Image(systemName: "bubble.left.and.bubble.right")) + Text("  " + (m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply"))).font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.plain).padding(.top, 4)
+                        Button { chat?.answer(m) } label: { (Text(Image(systemName: "bubble.left.and.bubble.right")) + Text("  " + (m.replies.map { $0 == 1 ? "1 reply" : "\($0) replies" } ?? "Reply"))).font(.footnote.weight(.medium)).foregroundStyle(Theme.accent).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.theirs.opacity(0.9), in: Capsule()) }.buttonStyle(.press).padding(.top, 4)
                     }
                 }
                 if !right { Spacer(minLength: look.margin) }
@@ -172,7 +173,7 @@ struct Bubble: View {
 
     @ViewBuilder private var words: some View {
         if m.hides && !reveal.shown.contains(m.key) {
-            Button { reveal.show(m) } label: { line(Text("\(Image(systemName: "lock.fill")) Looks like \(Message.label(m.secret)). Tap to show").foregroundColor(ink.accent)) }.buttonStyle(.plain)
+            Button { reveal.show(m) } label: { line(Text("\(Image(systemName: "lock.fill")) Looks like \(Message.label(m.secret)). Tap to show").foregroundColor(ink.accent)) }.buttonStyle(.press)
         } else { plain }
     }
 
@@ -316,7 +317,7 @@ struct LinkCard: View {
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.leading).padding(8).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.press)
     }
 }
 
@@ -330,23 +331,23 @@ struct VisualView: View {
     private var waiting: Bool { !video && !wanted && image == nil && !m.mine && !app.files.has(m) && Saver.shared.holdsBack }
     @State private var failed = false
 
-    private var size: CGSize {
+    private var size: CGSize { Self.size(m) }
+    static func size(_ m: Message) -> CGSize {
         let w = CGFloat(max(m.media?.w ?? 0, 0)), h = CGFloat(max(m.media?.h ?? 0, 0)), wide: CGFloat = 262
         guard m.kind != "ptv" else { return CGSize(width: 210, height: 210) }
         guard w > 0, h > 0 else { return CGSize(width: wide, height: 200) }
         return CGSize(width: wide, height: min(max(wide * h / w, 120), 340))
     }
-    private var side: CGFloat { max(size.width, size.height) * 3 }
+    static func side(_ m: Message) -> CGFloat { let s = size(m); return max(s.width, s.height) * 3 }
+    private var side: CGFloat { Self.side(m) }
     private var video: Bool { m.kind != "image" }
 
     var body: some View {
         ZStack {
             Theme.chip
-            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") {
-                Image(uiImage: i).resizable().scaledToFill()
-            } else if let t = app.files.thumb(m.id, m.media?.thumb) {
-                Image(uiImage: t).resizable().scaledToFill().blur(radius: 7)
-            }
+            // The blurred one stays underneath, so the sharp one fades in over it.
+            if let t = app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: t).resizable().scaledToFill().blur(radius: 7) }
+            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") { Image(uiImage: i).resizable().scaledToFill().transition(.opacity) }
             if let p = app.uploads[m.id] {
                 ProgressView(value: p).progressViewStyle(.circular).tint(.white).padding(12).background(.black.opacity(0.45), in: Circle())
             } else if video {
@@ -369,7 +370,10 @@ struct VisualView: View {
     private func load() async {
         guard !video, image == nil else { return }
         if waiting { return }
-        do { image = try await app.files.image(m, side: side, app.api) } catch is CancellationError {} catch { failed = true }
+        do {
+            let here = app.files.cached("\(m.chat)|\(m.id)|\(Int(side))") != nil, i = try await app.files.image(m, side: side, app.api)
+            if here { image = i } else { withAnimation(.easeOut(duration: 0.25)) { image = i } }
+        } catch is CancellationError {} catch { failed = true }
     }
 }
 
@@ -380,10 +384,10 @@ struct StickerView: View {
     @State private var image: UIImage?
     var body: some View {
         Group {
-            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side * 2.5))") { Animated(image: i) } else { RoundedRectangle(cornerRadius: 18).fill(Theme.chip.opacity(0.6)) }
+            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side * 2.5))") { Animated(image: i).transition(.opacity) } else { RoundedRectangle(cornerRadius: 18).fill(Theme.chip.opacity(0.6)) }
         }
         .frame(width: side, height: side)
-        .task(id: m.id) { image = try? await app.files.image(m, side: side * 2.5, app.api) }
+        .task(id: m.id) { let i = try? await app.files.image(m, side: side * 2.5, app.api); withAnimation(.easeOut(duration: 0.2)) { image = i } }
         .accessibilityLabel("Sticker")
     }
     struct Animated: UIViewRepresentable {
@@ -418,7 +422,7 @@ struct DocumentView: View {
                 if let p = app.uploads[m.id] { ProgressView(value: p).progressViewStyle(.circular) } else if busy && !app.files.has(m) { ProgressView() }
             }
             .frame(width: 236).padding(.vertical, 3)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.press)
         if m.body.isEmpty { HStack { Spacer(); Meta(m: m) }.frame(width: 236) }
     }
 }
@@ -443,7 +447,7 @@ struct PlaceView: View {
                     if let a = l.addr { Text(a).font(.caption).foregroundStyle((ink?.faint ?? Theme.faint)) }
                     HStack { Spacer(); Meta(m: m) }
                 }.frame(width: 240)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.press)
             .task(id: m.id + "\(scheme)") {
                 let o = MKMapSnapshotter.Options()
                 o.traitCollection = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
@@ -484,7 +488,7 @@ struct PollView: View {
                                 }.frame(height: 5)
                             }
                         }
-                    }.buttonStyle(.plain).disabled(p.ended).animation(.easeOut(duration: 0.25), value: n)
+                    }.buttonStyle(.press).disabled(p.ended).animation(.easeOut(duration: 0.25), value: n)
                 }
                 if p.open ?? false && !p.ended && p.options.count < 12 { Button { option = ""; adding = true } label: { Label("Add an option", systemImage: "plus.circle") }.font(.footnote.weight(.medium)).buttonStyle(.borderless).foregroundStyle(tint) }
                 HStack {

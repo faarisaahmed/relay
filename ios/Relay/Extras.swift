@@ -35,7 +35,7 @@ struct CatchUpView: View {
                 section("Waiting for your reply", c.waiting, "questionmark.bubble")
             }
         }
-        .buttonStyle(.plain).themed()
+        .buttonStyle(.press).themed()
         .overlay {
             if c == nil { ProgressView() } else if reminders.isEmpty, let c, c.forYou.isEmpty, c.news.isEmpty, c.events.isEmpty, c.polls.isEmpty, c.waiting.isEmpty {
                 VStack(spacing: 10) { Image(systemName: "checkmark.circle").font(.system(size: 44)).foregroundStyle(Theme.accent); Text("You're all caught up").foregroundStyle(Theme.faint) }
@@ -132,7 +132,7 @@ struct LaterBar: View {
                         Text(bad ? "A scheduled message wasn't sent" : list.count == 1 ? "Scheduled for \(Clock.mid(f.date))" : "\(list.count) scheduled messages").foregroundStyle(Color.primary)
                         Spacer(); Image(systemName: "chevron.right").foregroundStyle(Theme.faint)
                     }.font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8).background(Theme.bar).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.press)
             }
         }
         .task(id: app.laterVersion) { if let l: [Later] = try? await app.api?.get("later", ["chat": jid]) { list = l } }
@@ -188,7 +188,7 @@ struct OnceCard: View {
                 Spacer(minLength: 12)
                 Meta(m: m)
             }.frame(minWidth: 190).padding(.vertical, 3).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.press)
     }
 }
 
@@ -365,6 +365,8 @@ enum MacWatch {
     @MainActor static func check() async {
         guard let api = AppModel.shared.api else { return }
         if await api.locate(fresh: true) != nil {
+            await AppModel.shared.sync() // so the widgets show what's new
+            await Glances.write()
             if let h: Health = try? await api.get("health"), ["unlinked", "banned", "outdated"].contains(h.wa), !store.bool(forKey: "macWarned") { say("WhatsApp is disconnected", "Your Mac is on, but it's no longer linked to WhatsApp. Open Relay to fix it."); return }
             return seen()
         }

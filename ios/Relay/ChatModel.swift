@@ -44,7 +44,11 @@ final class ChatModel: ObservableObject {
     private var atStart = false
     private var askedPhone = false
     private var marker: (after: Int64, count: Int)?
-    var visible = false { didSet { if visible { app.watch(self); connected(); seen() } } }
+    var visible = false { didSet { if visible { app.watch(self); connected(); soon() } } }
+
+    /// Marking as read redraws the chat list, which can wait until the chat has slid in.
+    private func soon() { Task { try? await Task.sleep(nanoseconds: 450_000_000); seen() } }
+
     var atBottom = true { didSet { if atBottom && missed > 0 { missed = 0 } } }
 
     init(_ jid: String, _ app: AppModel) {
@@ -53,7 +57,12 @@ final class ChatModel: ObservableObject {
         if let c = app.chats[jid], c.unreadCount > 0 { marker = (c.readTs ?? 0, c.unreadCount) }
         app.watch(self)
         if let m = app.carry { app.carry = nil; reply = m }
-        Task { await open() }
+        if app.jumpTo == nil, marker.map({ $0.count <= 25 }) ?? true, let p = app.cache.first(jid, count: 32), !p.isEmpty {
+            merge(p)
+            loaded = true
+            toUnread()
+            app.warm(p)
+        } else { Task { await open() } }
         loadMembers()
     }
 
@@ -104,10 +113,13 @@ final class ChatModel: ObservableObject {
             merge(p)
             loaded = true
         }
-        if let j = app.jumpTo { app.jumpTo = nil; go(to: j) } else if let k = marker, let first = rows.last(where: { $0.message.map { $0.ts > k.after && !$0.mine } ?? false }), k.count > 8 {
-            jump = Jump(id: first.id, flash: false)
-        }
+        if let j = app.jumpTo { app.jumpTo = nil; go(to: j) } else { toUnread() }
         seen()
+    }
+
+    /// Starts at the first unread message when they don't fit on one screen.
+    private func toUnread() {
+        if let k = marker, k.count > 8, let first = rows.last(where: { $0.message.map { $0.ts > k.after && !$0.mine } ?? false }) { jump = Jump(id: first.id, flash: false) }
     }
 
     func reload() {

@@ -5,7 +5,7 @@
 set -e
 cd "${0:A:h}"
 OUT=${1:?output folder}; mkdir -p $OUT; OUT=${OUT:A}
-FILES=(${PWD}/Relay/*.swift ${PWD}/Preview/*.swift)
+FILES=(${PWD}/Relay/*.swift ${PWD}/Shared/*.swift ${PWD}/Preview/*.swift)
 { print '{"": {"swift-dependencies": "'$OUT'/main.swiftdeps"}'
   for f in $FILES; do b=$OUT/${f:t:r}; print ',"'$f'": {"object": "'$b'.o", "swift-dependencies": "'$b'.swiftdeps"}'; done; print '}' } > $OUT/map.json
 APP=$OUT/Relay.app; mkdir -p $APP

@@ -76,7 +76,7 @@ struct FeelsView: View {
                 Text("A style changes everything at once. You can still adjust any part of it under Look and themes, Font and Bottom menu.").font(.footnote).foregroundStyle(Theme.faint).multilineTextAlignment(.center)
             }.padding(.horizontal, 24).padding(.bottom, 30)
         }
-        .background(Backdrop(Theme.canvas)).navigationTitle("Styles").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
+        .background(Backdrop(Theme.canvas)).toolbarBackground(Theme.canvas, for: .navigationBar).navigationTitle("Styles").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
     }
 
     private func card(_ f: Feel) -> some View {
@@ -90,7 +90,7 @@ struct FeelsView: View {
                     Text(f.about).font(.caption).foregroundStyle(Theme.faint).lineLimit(2, reservesSpace: true)
                 }.multilineTextAlignment(.center)
             }
-        }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel("\(f.look.name). \(f.about)").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        }.buttonStyle(.press).accessibilityElement(children: .ignore).accessibilityLabel("\(f.look.name). \(f.about)").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 

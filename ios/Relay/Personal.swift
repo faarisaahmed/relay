@@ -87,10 +87,10 @@ struct FontPicker: UIViewControllerRepresentable {
 /// The pages the bottom menu can hold, by the number each has always had.
 enum Tab {
     static let all: [(id: Int, name: String, icons: [String])] = [
-        (0, "Chats", ["bubble.left.and.bubble.right", "message", "text.bubble", "ellipsis.bubble", "paperplane", "house"]),
-        (1, "Updates", ["circle.dashed", "sparkles", "bolt", "newspaper", "megaphone", "eye"]),
+        (0, "Chats", ["message", "bubble.left.and.bubble.right", "text.bubble", "ellipsis.bubble", "paperplane", "house"]),
+        (1, "Updates", ["status", "sparkles", "bolt", "newspaper", "megaphone", "eye"]),
         (4, "Calls", ["phone", "video", "headphones", "waveform", "phone.circle", "mic"]),
-        (3, "Communities", ["person.3", "building.2", "globe", "flag", "leaf", "person.2"]),
+        (3, "Communities", ["person.2", "building.2", "globe", "flag", "leaf", "person.3"]),
         (5, "Catch up", ["checklist", "tray", "bell", "sun.max", "flame", "clock"]),
         (6, "Starred", ["star", "heart", "bookmark", "pin", "crown", "tag"]),
         (2, "Settings", ["gearshape", "slider.horizontal.3", "person.crop.circle", "paintbrush", "paintpalette", "ellipsis.circle"]),
@@ -128,53 +128,9 @@ extension AppModel {
     }
 }
 
-/// Which open pages want the bottom menu out of the way.
-@MainActor
-final class MenuCover: ObservableObject {
-    static let shared = MenuCover()
-    @Published private(set) var up: Set<UUID> = []
-    func set(_ id: UUID, _ on: Bool) { if on { up.insert(id) } else { up.remove(id) } }
-}
-
-private struct HidesMenu: ViewModifier {
-    @State private var id = UUID()
-    func body(content: Content) -> some View {
-        content.toolbar(.hidden, for: .tabBar).onAppear { MenuCover.shared.set(id, true) }.onDisappear { MenuCover.shared.set(id, false) }
-    }
-}
-extension View { func hidesMenu() -> some View { modifier(HidesMenu()) } }
-
 /// Section titles at their usual size in any font.
 extension Section where Parent == Text, Content: View, Footer == EmptyView {
     init(_ t: LocalizedStringKey, @ViewBuilder content: () -> Content) { self.init(content: content, header: { Theme.base == nil ? Text(t) : Text(t).font(.footnote) }) }
-}
-
-/// A rounded menu that floats at the bottom, instead of Apple's bar.
-struct FloatingMenu: View {
-    let again: (Int) -> Void
-    @EnvironmentObject var app: AppModel
-    @ObservedObject private var style = Style.shared
-    @Namespace private var glide
-    var body: some View {
-        HStack(spacing: 0) { ForEach(style.prefs.tabs, id: \.self) { button($0) } }
-            .padding(5).background(Theme.theirs, in: Pill(look: style.look)).overlay(Pill(look: style.look).stroke(Theme.faint.opacity(0.22), lineWidth: 0.5)).shadow(color: .black.opacity(0.14), radius: 12, y: 4)
-            .padding(.horizontal, style.prefs.menuLabels ? 14 : 34).padding(.bottom, 18).frame(maxWidth: 520).frame(maxWidth: .infinity)
-            .background(alignment: .bottom) { // what scrolls beneath fades out instead of showing under the menu
-                LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.94), location: 0.55), .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom).padding(.top, -26).padding(.bottom, -60).allowsHitTesting(false)
-            }
-    }
-    private func button(_ t: Int) -> some View {
-        let on = app.tab == t, n = app.badge(t)
-        return Button { if on { again(t) } else { Haptic.pick(); withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { app.tab = t } } } label: {
-            VStack(spacing: 3) {
-                Image(systemName: style.prefs.icon(t)).symbolVariant(on ? .fill : .none).font(.system(size: 19, weight: .medium)).frame(height: 24)
-                    .overlay(alignment: .topTrailing) { if n > 0 { Text(n > 99 ? "99+" : "\(n)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 4).frame(minWidth: 17, minHeight: 17).background(Theme.accent, in: Capsule()).offset(x: 11, y: -4) } }
-                if style.prefs.menuLabels { Text(style.prefs.label(t)).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8) }
-            }
-            .foregroundStyle(on ? Theme.accent : Theme.faint).frame(maxWidth: .infinity).padding(.vertical, style.prefs.menuLabels ? 6 : 10)
-            .background { if on { Pill(look: style.look).fill(Theme.accent.opacity(0.14)).matchedGeometryEffect(id: "on", in: glide) } }.contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(style.prefs.label(t)).accessibilityValue(n > 0 ? "\(n) unread" : "").accessibilityAddTraits(on ? .isSelected : [])
-    }
 }
 
 struct MenuSettings: View {
@@ -207,13 +163,14 @@ struct MenuSettings: View {
             Section { Button("Back to the usual menu") { let p = Prefs(); style.prefs.menu = Tab.clean([0, 1, 4, 3, 2]); style.prefs.menuIcons = p.menuIcons; style.prefs.menuNames = p.menuNames; style.prefs.menuStyle = p.menuStyle; style.prefs.menuLabels = p.menuLabels; style.prefs.menuBadges = p.menuBadges; style.prefs.startTab = 0 } }
         }.listRowBackground(Theme.theirs) }.themed().environment(\.editMode, .constant(.active))
         .navigationTitle("Bottom menu").navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
+        .safeAreaInset(edge: .bottom, spacing: 0) { BottomMenu(ground: Theme.canvas).allowsHitTesting(false).accessibilityHidden(true) } // shows every change as you make it
         .sheet(item: $editing) { TabEditor(t: $0.id).presentationDetents([.medium]) }
     }
     private func line(_ t: Int) -> some View {
         HStack { icon(t); Text(style.prefs.label(t)); Spacer(); Image(systemName: "pencil").foregroundStyle(Theme.faint) }.contentShape(Rectangle()).onTapGesture { editing = Item(id: t) }
             .deleteDisabled(t == 0 || t == 2).accessibilityAddTraits(.isButton).accessibilityHint("Change its icon or name")
     }
-    private func icon(_ t: Int) -> some View { Image(systemName: style.prefs.icon(t)).symbolVariant(.fill).foregroundStyle(Theme.accent).frame(width: 34) }
+    private func icon(_ t: Int) -> some View { TabIcon(name: style.prefs.icon(t), on: true, size: 18).foregroundStyle(Theme.accent).frame(width: 34) }
 }
 
 struct TabEditor: View {
@@ -229,8 +186,8 @@ struct TabEditor: View {
                         ForEach(Tab.info(t).icons, id: \.self) { i in
                             let on = style.prefs.icon(t) == i
                             Button { style.prefs.menuIcons["\(t)"] = i; Haptic.pick() } label: {
-                                Image(systemName: i).symbolVariant(.fill).font(.system(size: 24)).foregroundStyle(on ? Theme.onAccent : Theme.accent).frame(maxWidth: .infinity, minHeight: 58).background(on ? Theme.accent : Theme.chip, in: RoundedRectangle(cornerRadius: 14))
-                            }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                                TabIcon(name: i, on: true, size: 24).foregroundStyle(on ? Theme.onAccent : Theme.accent).frame(maxWidth: .infinity, minHeight: 58).background(on ? Theme.accent : Theme.chip, in: RoundedRectangle(cornerRadius: 14))
+                            }.buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }.padding(.vertical, 6)
                 }
@@ -318,7 +275,7 @@ struct PersonLook: View {
                     ForEach(Theme.people.indices, id: \.self) { i in
                         Button { style.touch(jid) { $0.color = $0.color == i ? nil : i }; Haptic.pick() } label: {
                             Circle().fill(Theme.people[i]).frame(width: 36, height: 36).overlay { if touch.color == i { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.theirs) } }
-                        }.buttonStyle(.plain).accessibilityLabel("Color \(i + 1)").accessibilityAddTraits(touch.color == i ? .isSelected : [])
+                        }.buttonStyle(.press).accessibilityLabel("Color \(i + 1)").accessibilityAddTraits(touch.color == i ? .isSelected : [])
                     }
                 }.padding(.vertical, 6)
             }

@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var archived: [Chat] = []
     @Published private(set) var channels: [Chat] = []
     @Published private(set) var hidden: [Chat] = [] // locked chats
+    @Published var composing = false // choosing who to write to
     @Published private(set) var communities: [Chat] = []
     @Published private(set) var laterVersion = 0 // changes when a scheduled message does
     @Published private(set) var groupVersion = 0 // changes when a group does
@@ -46,6 +47,7 @@ final class AppModel: ObservableObject {
     let cache: Cache
     let files: Files
     private(set) var seq: Int64 = 0
+    var fresh: Bool { seq == 0 } // nothing has ever been loaded
     private(set) var epoch: Int64 = 0
     private var synced = false
     private var loop: Task<Void, Never>?
@@ -106,6 +108,7 @@ final class AppModel: ObservableObject {
         cache.wipe()
         files.clear()
         Style.shared.forgetChats()
+        Glances.clear()
         Drafts.clear()
         chats = [:]; contacts = [:]; seq = 0; epoch = 0; state = nil; path = []; updates = []; places = []; recents = []; extra = [:]; uploads = [:]
         UserDefaults.standard.removeObject(forKey: "state")
@@ -190,6 +193,8 @@ final class AppModel: ObservableObject {
             if e.seq != seq || e.epoch != epoch { await sync() }
             synced = true
             connection = .online
+            warmTop()
+            Glances.touch()
             flushOutbox()
             for w in open.values { w.chat?.connected() }
             askToNotify()
@@ -252,7 +257,7 @@ final class AppModel: ObservableObject {
         (seq, epoch) = (d.seq, d.epoch)
         cache.apply(d)
         if !(d.contacts ?? []).isEmpty { namesVersion += 1 }
-        if d.reset ?? false || d.chats != nil || d.contacts != nil || d.removed != nil { rebuild() }
+        if d.reset ?? false || d.chats != nil || d.contacts != nil || d.removed != nil { if live { withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { rebuild() } } else { rebuild() } }
         for w in open.values { w.chat?.changed(d.messages ?? [], removed: d.removed ?? []) }
         if (d.messages ?? []).contains(where: { $0.chat == statusChat }) || (d.removed ?? []).contains(where: { $0.chat == statusChat }) { statusVersion += 1 }
         if live { for m in d.messages ?? [] { announce(m) } }
@@ -268,6 +273,7 @@ final class AppModel: ObservableObject {
         hidden = all.filter(\.isPrivate)
         communities = all.filter(\.isCommunity).sorted { ($0.name ?? "").localizedCaseInsensitiveCompare($1.name ?? "") == .orderedAscending }
         channels = all.filter(\.isChannel)
+        Glances.touch()
         UNUserNotificationCenter.current().setBadgeCount(list.reduce(0) { $0 + ($1.isMuted ? 0 : $1.unreadCount) }) { _ in }
     }
 
@@ -351,6 +357,22 @@ final class AppModel: ObservableObject {
         guard let api, let p: [Message] = try? await api.get("messages", ["chat": chat, "before": "\(before)", "n": "\(count)"]) else { return nil }
         cache.store(chat, p, floor: p.count < count ? 0 : p.last?.ts ?? 0)
         return p
+    }
+
+    /// Gets the photos at the bottom of a chat ready, so they're sharp from the start. Only ones already on this phone.
+    func warm(_ l: [Message]) {
+        for m in l.prefix(14).filter({ $0.kind == "image" && !$0.once && !$0.isRevoked }).prefix(4) where files.has(m) {
+            Task(priority: .userInitiated) { _ = try? await files.image(m, side: VisualView.side(m), nil) }
+        }
+    }
+
+    /// The same for the chats at the top of the list, while nothing else is going on.
+    func warmTop() {
+        let top = list.prefix(6).map(\.jid)
+        Task(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            for j in top { if let p = await cache.page(j, before: .max, count: 14) { warm(Array(p.prefix(8))) } }
+        }
     }
 
     func watch(_ c: ChatModel) { open[ObjectIdentifier(c)] = Weak(chat: c) }

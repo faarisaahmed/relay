@@ -16,6 +16,8 @@ if [[ $ID == *'*'* ]]; then
   ID=${ID%\*}relay; $PB -c "Set :application-identifier $TEAM.$ID" $W/ent.plist
 fi
 $PB -c "Set :CFBundleIdentifier $ID" $APP/Info.plist
+# The widgets need a profile of their own, so this way of installing leaves them out. Building in Xcode includes them.
+[[ -d $APP/PlugIns ]] && { rm -rf $APP/PlugIns; print "Leaving out the widgets. To have them, build Relay in Xcode with your team selected."; }
 
 # Use whichever of the profile's certificates is in this Mac's keychain.
 HAVE=$(security find-identity -v -p codesigning); SIGN=""

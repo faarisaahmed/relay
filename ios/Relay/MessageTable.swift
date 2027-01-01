@@ -26,6 +26,8 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     private(set) var lastJump: ChatModel.Jump?
     private var flash: String?
     private var away = false
+    private var waiting: String? // where to start, once there is a size to work with
+    private var rowsShown: [String] = []
     var onHold: (Message, UIImage, CGRect) -> Void = { _, _, _ in }
     var onOpen: (Message) -> Void = { _ in }
     var onAway: (Bool) -> Void = { _ in }
@@ -99,16 +101,27 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
         s.appendSections([0])
         s.appendItems(ids)
         s.reconfigureItems(dirty)
-        source.apply(s, animatingDifferences: animate) { [weak self] in
+        // A reaction or an edit changes a bubble's height; let it grow instead of snap.
+        let grow = ids == rowsShown && dirty.count < 4 && !away && view.window != nil && !tableView.isDragging && !tableView.isDecelerating
+        rowsShown = ids
+        source.apply(s, animatingDifferences: animate || grow) { [weak self] in
             guard let self, hold else { return }
             self.tableView.layoutIfNeeded()
             self.tableView.contentOffset.y = offset + self.tableView.contentSize.height - before
         }
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let id = waiting, tableView.bounds.height > 100, let n = order.firstIndex(of: id), n < tableView.numberOfRows(inSection: 0) else { return }
+        waiting = nil
+        for _ in 0..<2 { tableView.scrollToRow(at: IndexPath(row: n, section: 0), at: .bottom, animated: false); tableView.layoutIfNeeded() } // the first pass learns the real heights
+    }
+
     func go(_ j: ChatModel.Jump) {
         guard let n = order.firstIndex(of: j.id) else { return }
         lastJump = j
+        if !j.flash && view.window == nil { waiting = j.id; return } // opening: start there instead of jumping
         DispatchQueue.main.async { [self] in
             guard n < tableView.numberOfRows(inSection: 0) else { return }
             tableView.scrollToRow(at: IndexPath(row: n, section: 0), at: j.flash ? .middle : .bottom, animated: j.flash && n < 200)

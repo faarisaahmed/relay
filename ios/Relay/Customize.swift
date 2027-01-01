@@ -39,7 +39,7 @@ struct LookPage<Content: View>: View {
     var body: some View {
         Form { Group { content }.listRowBackground(Theme.theirs) }.themed()
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) { LookPreview().environment(\.colorScheme, scheme ?? current); Divider() }
+                VStack(spacing: 0) { LookPreview().environment(\.colorScheme, scheme ?? current); Divider() }.contentShape(Rectangle()).onTapGesture {} // or touches reach the rows scrolled under it
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
     }
@@ -73,7 +73,7 @@ struct LookView: View {
                 }
             }
             Section("Make it yours") {
-                NavigationLink { ColoursView() } label: { Label("Colors", systemImage: "paintpalette") }
+                NavigationLink { ColoursView() } label: { HStack { Label("Colors", systemImage: "paintpalette"); Spacer(); HStack(spacing: -6) { ForEach([Theme.accent, Theme.mine, Theme.canvas], id: \.self) { Circle().fill($0).overlay(Circle().stroke(Theme.faint.opacity(0.3), lineWidth: 0.5)).frame(width: 20, height: 20) } } } }
                 NavigationLink { WallpaperEditor(title: "Wallpaper", w: $style.look.wallpaper) } label: { Label("Wallpaper", systemImage: "photo") }
                 NavigationLink { FontView() } label: { LabeledContent { Text(Fonts.title(style.look.font)) } label: { Label("Font", systemImage: "textformat") } }
                 NavigationLink { BubblesView() } label: { Label("Bubbles", systemImage: "bubble.left.and.bubble.right") }
@@ -125,41 +125,7 @@ struct LookView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(on ? Theme.accent : Theme.chip, lineWidth: on ? 2.5 : 1))
                 Text(t.name).font(.caption.weight(on ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : .primary)
             }
-        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-struct ColoursView: View {
-    @ObservedObject private var style = Style.shared
-    @Environment(\.colorScheme) var scheme
-    @State private var dark: Bool?
-
-    var body: some View {
-        let d = dark ?? (scheme == .dark), p = d ? style.look.dark : style.look.light
-        LookPage(title: "Colors", scheme: d ? .dark : .light) {
-            Section {
-                Picker("Mode", selection: Binding(get: { d }, set: { dark = $0 })) { Text("Light").tag(false); Text("Dark").tag(true) }.pickerStyle(.segmented)
-            } footer: { Text("Light and dark each have their own colors.").font(.footnote) }
-            Section {
-                row("Accent", \.accent, d); row("Your bubbles", \.mine, d); row("Their bubbles", \.theirs, d); row("Chat background", \.canvas, d); row("Lists and bars", \.bar, d)
-            } footer: {
-                if Theme.isDark(p.bar) != d || Theme.isDark(p.canvas) != d { Text("The background or bars are a \(d ? "light color in dark" : "dark color in light") mode, so some text will be hard to read.").font(.footnote) }
-                else if Theme.contrast(p.accent, p.bar) < 2.5 { Text("The accent is close to the bar color, so buttons will be hard to see.").font(.footnote) }
-            }
-            Section("Text in bubbles") { text("Your text", \.mineText, d); text("Their text", \.theirsText, d) }
-        }
-    }
-
-    private func binding(_ k: WritableKeyPath<Palette, UInt32>, _ d: Bool) -> Binding<Color> {
-        Binding(get: { Color(hex: (d ? style.look.dark : style.look.light)[keyPath: k]) }, set: { c in if d { style.look.dark[keyPath: k] = c.hex } else { style.look.light[keyPath: k] = c.hex } })
-    }
-    private func row(_ t: String, _ k: WritableKeyPath<Palette, UInt32>, _ d: Bool) -> some View { ColorPicker(t, selection: binding(k, d), supportsOpacity: false) }
-
-    @ViewBuilder private func text(_ t: String, _ k: WritableKeyPath<Palette, UInt32?>, _ d: Bool) -> some View {
-        let now = (d ? style.look.dark : style.look.light)[keyPath: k]
-        let set = { (v: UInt32?) in if d { style.look.dark[keyPath: k] = v } else { style.look.light[keyPath: k] = v } }
-        Toggle(t + ": automatic", isOn: Binding(get: { now == nil }, set: { set($0 ? nil : d ? 0xFFFFFF : 0x111111) }))
-        if let now { ColorPicker(t, selection: Binding(get: { Color(hex: now) }, set: { set($0.hex) }), supportsOpacity: false) }
+        }.buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -176,7 +142,7 @@ struct WallpaperEditor: View {
             Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
                     ForEach([("plain", "Plain"), ("gradient", "Glow"), ("dots", "Dots"), ("grid", "Grid"), ("waves", "Waves"), ("doodles", "Doodles"), ("paper", "Paper")], id: \.0) { k, n in
-                        Button { w.kind = k; Haptic.pick() } label: { tile(Wallpaper(kind: k, strength: w.strength), n, on: w.kind == k) }.buttonStyle(.plain)
+                        Button { w.kind = k; Haptic.pick() } label: { tile(Wallpaper(kind: k, strength: w.strength), n, on: w.kind == k) }.buttonStyle(.press)
                     }
                 }.padding(.vertical, 4)
                 PhotosPicker(selection: $picked, matching: .images) { Label(w.kind == "photo" ? "Choose another photo" : "Use a photo", systemImage: "photo.on.rectangle") }
@@ -187,7 +153,7 @@ struct WallpaperEditor: View {
             if clear == nil && w.kind != "photo" && w.kind != "plain" { Section { Toggle("Behind lists and settings too", isOn: Binding(get: { Style.shared.look.spread }, set: { Style.shared.look.spread = $0 })) } }
             if let clear { Section { Button("Use the same wallpaper as other chats") { clear(); dismiss() } } }
         }.listRowBackground(Theme.theirs) }.themed()
-        .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { LookPreview(wallpaper: w); Divider() } }
+        .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { LookPreview(wallpaper: w); Divider() }.contentShape(Rectangle()).onTapGesture {} }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).tint(Theme.accent)
         .onChange(of: picked) { p in
             guard let p else { return }
@@ -260,10 +226,10 @@ struct IconsView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(now == i.name ? Theme.accent : Theme.chip, lineWidth: now == i.name ? 3 : 1))
                             Text(i.title).font(.footnote.weight(now == i.name ? .semibold : .regular))
                         }
-                    }.buttonStyle(.plain).accessibilityAddTraits(now == i.name ? .isSelected : [])
+                    }.buttonStyle(.press).accessibilityAddTraits(now == i.name ? .isSelected : [])
                 }
             }.padding(24)
-        }.background(Backdrop(Theme.canvas)).navigationTitle("App icon").navigationBarTitleDisplayMode(.inline)
+        }.background(Backdrop(Theme.canvas)).toolbarBackground(Theme.canvas, for: .navigationBar).navigationTitle("App icon").navigationBarTitleDisplayMode(.inline)
     }
     private func set(_ n: String?) {
         UIApplication.shared.setAlternateIconName(n) { e in DispatchQueue.main.async { if let e { app.toast = e.localizedDescription } else { now = n } } }
@@ -355,7 +321,7 @@ struct ChattingSettings: View {
     var body: some View {
         Form { Group {
             Section {
-                HStack { ForEach(style.prefs.quick.indices, id: \.self) { i in Button { slot = Slot(id: i) } label: { Text(style.prefs.quick[i]).font(.system(size: 30)).frame(maxWidth: .infinity) }.buttonStyle(.plain).accessibilityHint("Change this reaction") } }
+                HStack { ForEach(style.prefs.quick.indices, id: \.self) { i in Button { slot = Slot(id: i) } label: { Text(style.prefs.quick[i]).font(.system(size: 30)).frame(maxWidth: .infinity) }.buttonStyle(.press).accessibilityHint("Change this reaction") } }
             } header: { Text("Quick reactions").font(.footnote) } footer: { Text("Tap one to change it.").font(.footnote) }
             Section("Gestures") {
                 Picker("Double-tap a message", selection: Binding(get: { ["", "reply"].contains(style.prefs.doubleTap) ? style.prefs.doubleTap : "emoji" }, set: { style.prefs.doubleTap = $0 == "emoji" ? "❤️" : $0 })) {

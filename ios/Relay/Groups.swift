@@ -17,7 +17,7 @@ struct CommunitiesView: View {
                     Section {
                         Button { app.push(.community(c.jid)) } label: {
                             HStack(spacing: 12) { Avatar(jid: c.jid, size: 46); Text(app.name(c.jid)).font(.headline); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.faint) }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.press)
                         ForEach(app.groups(in: c.jid).prefix(4)) { GroupLine(c: $0) }
                         if app.groups(in: c.jid).count > 4 { Button("See all groups") { app.push(.community(c.jid)) }.font(.subheadline) }
                     }.listRowBackground(Theme.theirs)
@@ -53,7 +53,7 @@ struct GroupLine: View {
                     if c.hasUnread { Text(c.unreadCount > 0 ? "\(c.unreadCount)" : " ").font(.caption.weight(.bold)).foregroundStyle(Theme.onAccent).padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21).background(c.isMuted ? Theme.faint : Theme.accent, in: Capsule()).accessibilityLabel("\(c.unreadCount) unread") }
                 }
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.press)
     }
 }
 
@@ -81,7 +81,7 @@ struct CommunityPage: View {
                         Text(["Community", c.map { "\(max($0.groups?.count ?? 0, 1)) groups" }, c.flatMap { ($0.people ?? 0) > 0 ? "\($0.people!) people" : nil }].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(Theme.faint)
                         if let t = c?.topic, !t.isEmpty { Text(app.systemText(t)).font(.subheadline).multilineTextAlignment(.center) }
                     }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityHint("Shows details and members")
+                }.buttonStyle(.press).accessibilityHint("Shows details and members")
             }.listRowBackground(Color.clear)
             Section("Your groups") {
                 ForEach(app.groups(in: jid)) { g in
@@ -146,8 +146,8 @@ struct LinkGroups: View {
             List((app.list + app.archived).filter { $0.isGroup && $0.parent == nil && $0.readOnly != true }) { g in
                 Button {
                     app.run { api in let _: API.OK = try await api.post("group", GroupRequest(jid: g.jid, action: "link", parent: community)); await MainActor.run { done(); dismiss() } }
-                } label: { HStack { Avatar(jid: g.jid, size: 40); Text(app.name(g.jid)); Spacer(); Image(systemName: "plus.circle").foregroundStyle(Theme.accent) }.contentShape(Rectangle()) }.buttonStyle(.plain)
-            }.listStyle(.plain).lettered().scrollContentBackground(.hidden).background(Backdrop(Theme.bar)).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
+                } label: { HStack { Avatar(jid: g.jid, size: 40); Text(app.name(g.jid)); Spacer(); Image(systemName: "plus.circle").foregroundStyle(Theme.accent) }.contentShape(Rectangle()) }.buttonStyle(.line)
+            }.listStyle(.plain).lettered().ground(Theme.bar).navigationTitle("Add a group").navigationBarTitleDisplayMode(.inline).toolbar { Button("Done") { dismiss() } }
         }
     }
 }
@@ -330,7 +330,7 @@ struct EventView: View {
     private func answer(_ t: String, _ a: String, _ mine: String) -> some View {
         Button { Haptic.pick(); app.rsvp(m, a, guests: m.event?.extra?[app.me] ?? 0) } label: {
             Text(t).font(.footnote.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 7).foregroundStyle(mine == a ? ink?.onAccent ?? Theme.onAccent : tint).background(mine == a ? tint : tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-        }.buttonStyle(.plain).accessibilityAddTraits(mine == a ? .isSelected : [])
+        }.buttonStyle(.press).accessibilityAddTraits(mine == a ? .isSelected : [])
     }
 
     @ViewBuilder private func group(_ t: String, _ l: [String]?) -> some View {
@@ -426,7 +426,7 @@ struct PinBar: View {
                         VStack(alignment: .leading, spacing: 1) { Text(app.name(m.sender)).font(.caption.weight(.semibold)).foregroundStyle(Theme.accent); Text(app.summary(m)).font(.footnote).foregroundStyle(Color.primary).lineLimit(1) }
                         Spacer()
                     }.padding(.horizontal, 14).padding(.vertical, 7).background(Theme.bar).overlay(alignment: .bottom) { Hairline() }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Pinned message: " + app.summary(m))
+                }.buttonStyle(.press).accessibilityLabel("Pinned message: " + app.summary(m))
             }
         }.task(id: chat.pinVersion) { if !chat.jid.isThread, let l: [Message] = try? await app.api?.get("pins", ["chat": chat.jid]) { pins = l; at = min(at, max(0, l.count - 1)) } }
     }
@@ -479,11 +479,12 @@ struct AlbumTile: View {
     var body: some View {
         ZStack {
             Theme.chip
-            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side * 3))") { Image(uiImage: i).resizable().scaledToFill() } else if let t = app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: t).resizable().scaledToFill().blur(radius: 5) }
+            if let t = app.files.thumb(m.id, m.media?.thumb) { Image(uiImage: t).resizable().scaledToFill().blur(radius: 5) }
+            if let i = image ?? app.files.cached("\(m.chat)|\(m.id)|\(Int(side * 3))") { Image(uiImage: i).resizable().scaledToFill().transition(.opacity) }
             if let p = app.uploads[m.id] { ProgressView(value: p).progressViewStyle(.circular).tint(.white) } else if m.kind == "video" { Image(systemName: "play.fill").foregroundStyle(.white).padding(10).background(.black.opacity(0.45), in: Circle()) }
         }
         .frame(width: side, height: side).clipped().contentShape(Rectangle())
-        .task(id: m.id) { if m.kind == "image" { image = try? await app.files.image(m, side: side * 3, app.api) } }
+        .task(id: m.id) { if m.kind == "image" { let i = try? await app.files.image(m, side: side * 3, app.api); withAnimation(.easeOut(duration: 0.25)) { image = i } } }
     }
 }
 

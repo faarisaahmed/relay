@@ -72,6 +72,8 @@
 	<string>Save photos and videos from your chats.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Turn voice messages into text, on this iPhone only.</string>
+	<key>RelayGroup</key>
+	<string>group.$(RELAY_BUNDLE_ID)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

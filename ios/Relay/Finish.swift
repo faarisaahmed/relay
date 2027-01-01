@@ -17,7 +17,7 @@ struct KindChips: View {
                 ForEach(all, id: \.0) { k, t, i in
                     Button { withAnimation(.easeOut(duration: 0.15)) { kind = kind == k ? "" : k } } label: {
                         Label(t, systemImage: i).font(.subheadline.weight(.medium)).foregroundStyle(kind == k ? Theme.onAccent : .primary).padding(.horizontal, 12).padding(.vertical, 6).background(kind == k ? Theme.accent : Theme.chip, in: Pill(look: Style.shared.look))
-                    }.buttonStyle(.plain).accessibilityAddTraits(kind == k ? .isSelected : [])
+                    }.buttonStyle(.press).accessibilityAddTraits(kind == k ? .isSelected : [])
                 }
             }.padding(.horizontal, 14)
         }
