@@ -70,7 +70,7 @@ struct Face: View {
     var body: some View {
         let paint = dark ? glance.dark : glance.light
         ZStack {
-            if let n = item.face, let u = Glance.face(n), let i = UIImage(contentsOfFile: u.path) { photo(i) } else {
+            if let i = item.face.flatMap({ Shelf.get($0) }).flatMap({ UIImage(data: $0) }) { photo(i) } else {
                 let t = Color(item.tint[dark ? 1 : 0])
                 t.opacity(0.2)
                 if item.letters.isEmpty { Image(systemName: item.group ? "person.2.fill" : "person.fill").font(.system(size: size * 0.38)).foregroundStyle(t) } else { Text(item.letters).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(t) }

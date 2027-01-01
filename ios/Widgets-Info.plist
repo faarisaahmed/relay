@@ -25,7 +25,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
-	<key>RelayGroup</key>
-	<string>group.$(RELAY_BUNDLE_ID)</string>
+	<key>RelayShelf</key>
+	<string>$(AppIdentifierPrefix)$(RELAY_BUNDLE_ID).shelf</string>
 </dict>
 </plist>

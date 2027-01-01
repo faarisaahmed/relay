@@ -32,10 +32,11 @@ enum Glances {
 
     static func write() async {
         let app = AppModel.shared, style = Style.shared
-        guard app.paired, !app.fresh, Glance.folder != nil else { return }
+        guard app.paired, !app.fresh, Shelf.works else { return }
         let picked = await chosen()
         func allowed(_ c: Chat) -> Bool { !c.isPrivate && !c.isChannel && !c.isCommunity }
         let list = Array(app.list.prefix(80)), more = picked.compactMap { app.chats[$0] }.filter { c in allowed(c) && !list.contains { $0.jid == c.jid } }
+        let have = Shelf.names()
         var g = Glance(), faces = Set<String>()
         for (n, c) in (list + more).enumerated() {
             var i = Glance.Item(id: c.jid, name: app.title(c.jid))
@@ -48,7 +49,7 @@ enum Glances {
             }
             let t = UIColor(Theme.color(for: c.jid))
             i.tint = [UIUserInterfaceStyle.light, .dark].map { Color(uiColor: t.resolvedColor(with: UITraitCollection(userInterfaceStyle: $0))).hex }
-            i.face = await face(c, big: picked.contains(c.jid), fetch: n < 30 || picked.contains(c.jid))
+            i.face = await face(c, big: picked.contains(c.jid), fetch: n < 30 || picked.contains(c.jid), have)
             if let f = i.face { faces.insert(f) }
             if Task.isCancelled { return }
             g.items.append(i)
@@ -62,16 +63,15 @@ enum Glances {
         guard news || g.at.timeIntervalSince(last.at) > 900 else { return }
         last = g
         g.save()
-        if let d = Glance.face(""), let l = try? FileManager.default.contentsOfDirectory(atPath: d.path) { for f in l where !faces.contains(f) { try? FileManager.default.removeItem(at: d.appendingPathComponent(f)) } }
+        for f in Shelf.names() where f != "glance" && !faces.contains(f) { Shelf.drop(f) }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// A small copy of a chat's photo.
-    private static func face(_ c: Chat, big: Bool, fetch: Bool) async -> String? {
+    private static func face(_ c: Chat, big: Bool, fetch: Bool, _ have: Set<String>) async -> String? {
         let app = AppModel.shared, own = Style.shared.prefs.touches[c.jid]?.photo, gray = Style.shared.look.tone == "gray"
-        let n = Files.hash("\(c.jid)|\(own ?? c.avatar ?? "")|\(big)|\(gray)") + ".jpg"
-        guard let u = Glance.face(n) else { return nil }
-        if FileManager.default.fileExists(atPath: u.path) { return n }
+        let n = Files.hash("\(c.jid)|\(own ?? c.avatar ?? "")|\(big)|\(gray)")
+        if have.contains(n) { return n }
         var i = own.flatMap { Style.shared.photo($0) }
         if i == nil { i = await app.files.avatar(c.jid, version: c.avatar, full: big, fetch ? app.api : nil) }
         guard let i else { return nil }
@@ -82,7 +82,7 @@ enum Glances {
             let d = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: f).jpegData(withCompressionQuality: 0.85) { _ in
                 i.draw(in: CGRect(x: (side - s.width) / 2, y: (side - s.height) / 2, width: s.width, height: s.height), blendMode: gray ? .luminosity : .normal, alpha: 1)
             }
-            return (try? d.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            return Shelf.put(n, d)
         }.value
         return ok ? n : nil
     }

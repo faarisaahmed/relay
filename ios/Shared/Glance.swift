@@ -1,4 +1,5 @@
 import AppIntents
+import Security
 import SwiftUI
 
 // What the widgets may see. The app writes it, the widgets only read it: names,
@@ -13,7 +14,7 @@ struct Glance: Codable, Equatable {
         var muted = false, pinned = false, group = false
         var at = Date.distantPast
         var words: String?      // the last message, if you allowed that
-        var face: String?       // a picture in the faces folder
+        var face: String?       // the name of a picture on the shelf
         var tint: [UInt32] = [0x5F6763, 0x93A09A] // for the letters without one, light and dark
         var waiting: Bool { unread != 0 }
         var short: String {
@@ -36,30 +37,9 @@ struct Glance: Codable, Equatable {
 
     // MARK: where it is kept
 
-    static let group = Bundle.main.object(forInfoDictionaryKey: "RelayGroup") as? String ?? ""
-    static let folder: URL? = {
-        guard let d = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
-        var f = d.appendingPathComponent("glance")
-        try? FileManager.default.createDirectory(at: f.appendingPathComponent("faces"), withIntermediateDirectories: true)
-        var v = URLResourceValues(); v.isExcludedFromBackup = true
-        try? f.setResourceValues(v)
-        return f
-    }()
-    static func face(_ n: String) -> URL? { folder?.appendingPathComponent("faces").appendingPathComponent(n) }
-
-    static func load() -> Glance {
-        guard let f = folder?.appendingPathComponent("glance.json"), let d = try? Data(contentsOf: f) else { return Glance() }
-        return (try? JSONDecoder().decode(Glance.self, from: d)) ?? Glance()
-    }
-    func save() {
-        guard let f = Self.folder?.appendingPathComponent("glance.json"), let d = try? JSONEncoder().encode(self) else { return }
-        try? d.write(to: f, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
-    static func erase() {
-        guard let folder else { return }
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent("glance.json"))
-        for f in (try? FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("faces"), includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
-    }
+    static func load() -> Glance { Shelf.get("glance").flatMap { try? JSONDecoder().decode(Glance.self, from: $0) } ?? Glance() }
+    func save() { if let d = try? JSONEncoder().encode(self) { Shelf.put("glance", d) } }
+    static func erase() { for n in Shelf.names() { Shelf.drop(n) } }
 
     // MARK: where a tap goes
 
@@ -89,6 +69,39 @@ struct Glance: Codable, Equatable {
     }
     /// Set by the app, which is where a tap ends up.
     @MainActor static var go: ((Place) -> Void)?
+}
+
+/// A small part of the iPhone's keychain that only Relay and its widgets can
+/// open. Encrypted, never backed up to another device, and closed until the
+/// phone has been unlocked once after a restart.
+enum Shelf {
+    private static let group = Bundle.main.object(forInfoDictionaryKey: "RelayShelf") as? String ?? ""
+    static let works = !group.isEmpty && !group.contains("$(")
+    private static func query(_ n: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "widgets", kSecAttrAccessGroup as String: group]
+        if let n { q[kSecAttrAccount as String] = n }
+        return q
+    }
+    @discardableResult static func put(_ n: String, _ d: Data) -> Bool {
+        guard works else { return false }
+        let v: [String: Any] = [kSecValueData as String: d, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let r = SecItemUpdate(query(n) as CFDictionary, v as CFDictionary)
+        return r == errSecSuccess || r == errSecItemNotFound && SecItemAdd(query(n).merging(v) { $1 } as CFDictionary, nil) == errSecSuccess
+    }
+    static func get(_ n: String) -> Data? {
+        guard works else { return nil }
+        var q = query(n), out: CFTypeRef?
+        q[kSecReturnData as String] = true
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+    }
+    static func names() -> Set<String> {
+        guard works else { return [] }
+        var q = query(nil), out: CFTypeRef?
+        q[kSecReturnAttributes as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitAll
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let l = out as? [[String: Any]] else { return [] }
+        return Set(l.compactMap { $0[kSecAttrAccount as String] as? String })
+    }
+    static func drop(_ n: String) { if works { SecItemDelete(query(n) as CFDictionary) } }
 }
 
 /// Small widgets can hold buttons but not links, so their buttons run this in the app.

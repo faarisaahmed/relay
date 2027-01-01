@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>aps-environment</key><string>development</string><key>com.apple.security.application-groups</key><array><string>group.$(RELAY_BUNDLE_ID)</string></array></dict></plist>
+<!-- The app's own group comes first, so its key to the Mac is never on the shelf. -->
+<plist version="1.0"><dict><key>aps-environment</key><string>development</string><key>keychain-access-groups</key><array><string>$(AppIdentifierPrefix)$(RELAY_BUNDLE_ID)</string><string>$(AppIdentifierPrefix)$(RELAY_BUNDLE_ID).shelf</string></array></dict></plist>
