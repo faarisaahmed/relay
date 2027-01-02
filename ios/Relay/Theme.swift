@@ -94,15 +94,18 @@ enum Theme {
     /// For the words in a bubble, already scaled for the reader.
     static func words(_ size: CGFloat) -> Font { let f: Font = family.map { Font.custom($0, fixedSize: size) } ?? Font.system(size: size, design: plain); return weight == .regular ? f : f.weight(weight) }
 
+    /// The message box, which is Apple's own text view.
+    static var field: UIFont { UIFontMetrics(forTextStyle: .body).scaledFont(for: face(17, .regular)) }
+    private static func face(_ size: CGFloat, _ w: UIFont.Weight) -> UIFont {
+        let usual = UIFont.systemFont(ofSize: size, weight: w)
+        guard everywhere else { return usual }
+        if let family { let traits: [UIFontDescriptor.TraitKey: Any] = [.weight: w]; return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family, .traits: traits]), size: size) }
+        let d: UIFontDescriptor.SystemDesign = plain == .rounded ? .rounded : plain == .serif ? .serif : plain == .monospaced ? .monospaced : .default
+        return usual.fontDescriptor.withDesign(d).map { UIFont(descriptor: $0, size: size) } ?? usual
+    }
+
     /// Titles and buttons in Apple's own bars.
     static func bars(live: Bool = false) {
-        func face(_ size: CGFloat, _ w: UIFont.Weight) -> UIFont {
-            let usual = UIFont.systemFont(ofSize: size, weight: w)
-            guard everywhere else { return usual }
-            if let family { let traits: [UIFontDescriptor.TraitKey: Any] = [.weight: w]; return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family, .traits: traits]), size: size) }
-            let d: UIFontDescriptor.SystemDesign = plain == .rounded ? .rounded : plain == .serif ? .serif : plain == .monospaced ? .monospaced : .default
-            return usual.fontDescriptor.withDesign(d).map { UIFont(descriptor: $0, size: size) } ?? usual
-        }
         let title: [NSAttributedString.Key: Any] = [.font: face(17, .semibold)], large: [NSAttributedString.Key: Any] = [.font: face(33, .bold)]
         if live { // bars already on screen keep their old look unless told
             func all(_ v: UIView) -> [UINavigationBar] { (v as? UINavigationBar).map { [$0] } ?? v.subviews.flatMap(all) }

@@ -42,6 +42,7 @@
 		C0905ACFEA5EF7349A18682C /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8CAE4E59EEC77948559EABF /* Setup.swift */; };
 		C2BBF56A51E9E4A85A8C6B77 /* Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA88D970609E3F3E6A3B6CD /* Widgets.swift */; };
 		CCEF9876193B44A290061A29 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B8C9964BF8EFC6CA18BD2E9 /* API.swift */; };
+		D1E3FE6904BA2B91B233994D /* Field.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81E76F3AE188DA2397033943 /* Field.swift */; };
 		D4D28126807EBD4C606261B6 /* Colors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 543DD6587C721962C564CF70 /* Colors.swift */; };
 		D5E716110E72604197AADD72 /* Info.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316D7C13FBABC64037047713 /* Info.swift */; };
 		D63CA4E22EA75EACCE1FB05F /* CallExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D9BEE2E673FF7F900FBB1D /* CallExtras.swift */; };
@@ -51,6 +52,7 @@
 		E5BB606BADF6F424C9BCE825 /* Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 526B49F6BC2A62B45B00CE8F /* Menu.swift */; };
 		EDBD97F38060FE8B94C93581 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7207C239957223899072D184 /* Updates.swift */; };
 		EEF6432CC481CD5819F5C8E0 /* Glance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85C3A5B9255512D4A1CCF269 /* Glance.swift */; };
+		F5C15603DAAFF199E3052F86 /* Paste.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F201914C8CE2624544E2771 /* Paste.swift */; };
 		F73902D5F9E7666FE5239000 /* Glance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85C3A5B9255512D4A1CCF269 /* Glance.swift */; };
 		F9CA13346FF9855F6893DBAE /* ChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F4D7833515C77D8357B3C7F /* ChatModel.swift */; };
 		FCF9D1430CA35533C5DB6588 /* Extras.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFCA888856C5B56C5465B8CE /* Extras.swift */; };
@@ -108,6 +110,7 @@
 		526B49F6BC2A62B45B00CE8F /* Menu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Menu.swift; sourceTree = "<group>"; };
 		543DD6587C721962C564CF70 /* Colors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Colors.swift; sourceTree = "<group>"; };
 		5AFC13B4E143BDDA9BED61F0 /* Taps.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = Taps.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5F201914C8CE2624544E2771 /* Paste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Paste.swift; sourceTree = "<group>"; };
 		605B47E69052C5897FA6E61D /* Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
 		64617E3BCC55D77BA8B30588 /* Cache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cache.swift; sourceTree = "<group>"; };
 		66BA384F2C661F101436EA05 /* Personal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Personal.swift; sourceTree = "<group>"; };
@@ -116,6 +119,7 @@
 		74D3AB8D9890BED08290ADBE /* Film.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Film.swift; sourceTree = "<group>"; };
 		808BEA43EAB242258C385FAA /* Customize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Customize.swift; sourceTree = "<group>"; };
 		812BCA4F86C001E310A6B5C5 /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
+		81E76F3AE188DA2397033943 /* Field.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Field.swift; sourceTree = "<group>"; };
 		85C3A5B9255512D4A1CCF269 /* Glance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glance.swift; sourceTree = "<group>"; };
 		948EF6B3DA85FF1BA8CFC6EE /* RelayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayApp.swift; sourceTree = "<group>"; };
 		A5BE4D99190F978DFC83B18D /* Home.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
@@ -135,7 +139,7 @@
 		E86D873F7C8E5D3F21AA24D4 /* Widgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EFCA888856C5B56C5465B8CE /* Extras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extras.swift; sourceTree = "<group>"; };
 		F5692DFCF54911CCE8C23C84 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
-		"TEMP_C2E2557D-C895-4DA6-A8A2-310EB0C109B4" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		"TEMP_B244A6D3-5D9F-4797-9736-50E12B605136" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -187,6 +191,7 @@
 				808BEA43EAB242258C385FAA /* Customize.swift */,
 				EFCA888856C5B56C5465B8CE /* Extras.swift */,
 				B50F5C6B37ABF511CA7CF855 /* Feels.swift */,
+				81E76F3AE188DA2397033943 /* Field.swift */,
 				812BCA4F86C001E310A6B5C5 /* Files.swift */,
 				0DCB5F727BF6A9BAA3469F6A /* Finish.swift */,
 				3C6A0769FE31947B04DC2A06 /* Groups.swift */,
@@ -228,14 +233,15 @@
 				212101684D4072F040D82B09 /* Gifs.swift */,
 				A5BE4D99190F978DFC83B18D /* Home.swift */,
 				BADC3DBC468751E7477DEA84 /* Looks.swift */,
+				5F201914C8CE2624544E2771 /* Paste.swift */,
 			);
 			path = Taps;
 			sourceTree = "<group>";
 		};
-		"TEMP_45B258DE-63F7-47AE-99CB-AA182B324A6B" /* ios */ = {
+		"TEMP_AA4A05BA-37E2-4380-9DEC-41A79DB361E8" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_C2E2557D-C895-4DA6-A8A2-310EB0C109B4" /* Signing.xcconfig */,
+				"TEMP_B244A6D3-5D9F-4797-9736-50E12B605136" /* Signing.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -365,6 +371,7 @@
 				872B57F4CDB0B443062DB8C7 /* Gifs.swift in Sources */,
 				848883AD3AFB43ECEC12AAE5 /* Home.swift in Sources */,
 				344F0168A693203E729D561D /* Looks.swift in Sources */,
+				F5C15603DAAFF199E3052F86 /* Paste.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -387,6 +394,7 @@
 				8DAB44F4BF7601C471FE297D /* Customize.swift in Sources */,
 				FCF9D1430CA35533C5DB6588 /* Extras.swift in Sources */,
 				668DA28BD3BE425FBBCDD8FD /* Feels.swift in Sources */,
+				D1E3FE6904BA2B91B233994D /* Field.swift in Sources */,
 				17D97008C6287E58484D80C0 /* Files.swift in Sources */,
 				17058F0F6E9254D9B0E16820 /* Finish.swift in Sources */,
 				EEF6432CC481CD5819F5C8E0 /* Glance.swift in Sources */,
@@ -439,7 +447,7 @@
 /* Begin XCBuildConfiguration section */
 		2081E5984332363D157E9BAF /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_C2E2557D-C895-4DA6-A8A2-310EB0C109B4" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_B244A6D3-5D9F-4797-9736-50E12B605136" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -544,7 +552,7 @@
 		};
 		71F4EFF4B9550541A79E6FCC /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_C2E2557D-C895-4DA6-A8A2-310EB0C109B4" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_B244A6D3-5D9F-4797-9736-50E12B605136" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

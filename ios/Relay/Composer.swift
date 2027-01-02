@@ -28,7 +28,7 @@ extension Draft {
 
 struct Composer: View {
     @ObservedObject var chat: ChatModel
-    let focus: FocusState<Bool>.Binding
+    @Binding var focus: Bool
     @EnvironmentObject var app: AppModel
     @StateObject private var rec = Recorder()
     @State private var text = ""
@@ -64,8 +64,8 @@ struct Composer: View {
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
         .onAppear { text = Drafts.get(chat.jid) ?? ""; if app.speakIn == chat.jid { app.speakIn = nil; record() } }
         .onDisappear { if rec.active { _ = rec.finish() }; if chat.editing == nil { Drafts.set(chat.jid, trimmed.isEmpty ? nil : text) } }
-        .onChange(of: chat.editing) { m in if let m { text = app.readable(m.body, m.mentions); for j in m.mentions ?? [] { picked[bareName(j)] = j }; focus.wrappedValue = true } }
-        .onChange(of: chat.reply) { if $0 != nil { focus.wrappedValue = true } }
+        .onChange(of: chat.editing) { m in if let m { text = app.readable(m.body, m.mentions); for j in m.mentions ?? [] { picked[bareName(j)] = j }; focus = true } }
+        .onChange(of: chat.reply) { if $0 != nil { focus = true } }
         .onChange(of: text) { typed($0) }
         .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: 30, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photos) { p in if !p.isEmpty { photos = []; load(p) } }
@@ -101,28 +101,33 @@ struct Composer: View {
 
     // MARK: bars
 
+    private var hint: String { chat.jid.isThread ? "Reply" : "Message" }
+    private var faces: Bool { Style.shared.prefs.stickerButton && !chat.jid.isThread }
+
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 4) {
             if chat.jid.isThread { Color.clear.frame(width: 4, height: 1) } else { Menu {
-                Group {
-                Button { showPhotos = true } label: { Label("Photos and videos", systemImage: "photo.on.rectangle") }
-                Button { sheet = .camera } label: { Label("Camera", systemImage: "camera") }
-                Button { showFiles = true } label: { Label("Document", systemImage: "doc") }
-                Button { sheet = .place } label: { Label("Location", systemImage: "mappin.and.ellipse") }
-                Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
-                Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") }
+                ControlGroup {
+                    Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                    Button { sheet = .camera } label: { Label("Camera", systemImage: "camera") }
+                    Button { showFiles = true } label: { Label("File", systemImage: "doc") }
                 }
-                if DocScanner.works { Button { sheet = .scan } label: { Label("Scan a document", systemImage: "doc.viewfinder") } }
-                Button { sheet = .gifs } label: { Label("GIF", systemImage: "sparkles.rectangle.stack") }
-                Button { sheet = .trip } label: { Label("Tell them when I arrive", systemImage: "location.circle") }
+                Button { sheet = .place } label: { Label("Location", systemImage: "mappin.and.ellipse") }
                 Button { sheet = .poll } label: { Label("Poll", systemImage: "chart.bar.xaxis") }
-                Button { sheet = .event } label: { Label("Event", systemImage: "calendar") }
-                if UIPasteboard.general.hasImages { Button { paste() } label: { Label("Paste image", systemImage: "doc.on.clipboard") } }
+                Button { sheet = .gifs } label: { Label("GIF", systemImage: "sparkles.rectangle.stack") }
+                Menu {
+                    Button { sheet = .contact } label: { Label("Contact", systemImage: "person.crop.circle") }
+                    Button { sheet = .event } label: { Label("Event", systemImage: "calendar") }
+                    if DocScanner.works { Button { sheet = .scan } label: { Label("Scan a document", systemImage: "doc.viewfinder") } }
+                    if !Style.shared.prefs.stickerButton { Button { sheet = .stickers } label: { Label("Sticker", systemImage: "face.smiling") } }
+                    Button { sheet = .trip } label: { Label("Tell them when I arrive", systemImage: "location.circle") }
+                } label: { Label("More", systemImage: "ellipsis.circle") }
             } label: { Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 40, height: 38) }
                 .accessibilityLabel("Attach").disabled(chat.editing != nil) }
             HStack(alignment: .bottom, spacing: 0) {
-                TextField(chat.jid.isThread ? "Reply" : "Message", text: $text, axis: .vertical).lineLimit(1...7).focused(focus).padding(.leading, 13).padding(.vertical, 8)
-                if Style.shared.prefs.stickerButton && !chat.jid.isThread { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
+                MessageField(text: $text, focused: $focus, hint: hint, trailing: faces ? 2 : 13, onPaste: chat.jid.isThread || chat.editing != nil ? nil : { add(pasted: $0) })
+                    .overlay(alignment: .topLeading) { if text.isEmpty { Text(hint).font(Font(Theme.field)).foregroundStyle(Theme.faint).lineLimit(1).padding(.leading, 13).padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) } }
+                if faces { Button { sheet = .stickers } label: { Image(systemName: "face.smiling").font(.title3).frame(width: 38, height: 38) }.foregroundStyle(Theme.faint).accessibilityLabel("Stickers") }
             }
             .background(Theme.theirs, in: Pill(look: Style.shared.look, most: 19)).overlay(Pill(look: Style.shared.look, most: 19).stroke(Theme.chip))
             if busy { ProgressView().frame(width: 40, height: 38) } else if trimmed.isEmpty && chat.editing == nil && !chat.jid.isThread {
@@ -342,13 +347,14 @@ struct Composer: View {
         send(SendRequest(chat: chat.jid, kind: "sticker", mime: "image/png"), kind: "sticker", file: u) { $0.media = Media(mime: "image/png", w: 512, h: 512) }
     }
 
-    private func paste() {
-        if let g = UIPasteboard.general.data(forPasteboardType: UTType.gif.identifier) {
-            Task { if let d = await Prepare.gif(g, app.files) { drafts = [d] } else if let d = await Prepare.photo(g, app.files) { drafts = [d] } }
-            return
+    private func add(pasted l: [NSItemProvider]) {
+        busy = true
+        Task {
+            let out = await Prepare.pasted(l, app.files)
+            busy = false
+            if out.count < l.count { app.toast = out.isEmpty ? "That couldn't be pasted." : "Some items couldn't be pasted." }
+            drafts = out
         }
-        guard let b = UIPasteboard.general.image?.jpegData(compressionQuality: 0.95) else { return }
-        Task { if let d = await Prepare.photo(b, app.files) { drafts = [d] } }
     }
 
     private func add(files: [URL]) {

@@ -3,7 +3,7 @@ import SwiftUI
 struct ChatView: View {
     @StateObject private var chat: ChatModel
     @EnvironmentObject var app: AppModel
-    @FocusState private var typing: Bool
+    @State private var typing = false
     @State private var held: Held?
     @State private var away = false
     @State private var viewing: Message?

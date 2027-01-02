@@ -26,6 +26,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     private(set) var lastJump: ChatModel.Jump?
     private var flash: String?
     private var away = false
+    private var following = false // on the way to the newest message, until there or touched
     private var waiting: String? // where to start, once there is a size to work with
     private var rowsShown: [String] = []
     var onHold: (Message, UIImage, CGRect) -> Void = { _, _, _ in }
@@ -93,8 +94,13 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
         // Only a message arriving at the bottom is worth animating.
         let animate = !order.isEmpty && ids != order && ids.count - order.count < 3 && ids.last == order.last && !away && view.window != nil
         // Someone reading further up shouldn't be moved by new arrivals.
-        let hold = away && ids.first != order.first && ids.last == order.last
+        let arrived = !order.isEmpty && ids.first != order.first
+        let sent = arrived && new.first?.message.map { $0.mine && $0.status == Status.pending } ?? false
+        let hold = away && arrived && !sent && !following && ids.last == order.last
         let before = tableView.contentSize.height, offset = tableView.contentOffset.y
+        // What you send is always shown, and so is a new message when you're at the newest.
+        // The box shrinking in the same moment would otherwise leave it below the edge.
+        if sent || arrived && offset < 40 && !tableView.isTracking { following = true }
         rows = next
         order = ids
         var s = NSDiffableDataSourceSnapshot<Int, String>()
@@ -105,11 +111,22 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
         let grow = ids == rowsShown && dirty.count < 4 && !away && view.window != nil && !tableView.isDragging && !tableView.isDecelerating
         rowsShown = ids
         source.apply(s, animatingDifferences: animate || grow) { [weak self] in
-            guard let self, hold else { return }
+            guard let self else { return }
+            self.settle(done: true)
+            guard hold else { return }
             self.tableView.layoutIfNeeded()
             self.tableView.contentOffset.y = offset + self.tableView.contentSize.height - before
         }
+        settle()
     }
+
+    private func settle(done: Bool = false) {
+        guard following, view.window != nil else { return }
+        if tableView.contentOffset.y > 1 - tableView.contentInset.top { toBottom() } else if done { following = false }
+    }
+
+    override func scrollViewWillBeginDragging(_ s: UIScrollView) { following = false }
+    override func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { settle(done: true) }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -121,6 +138,7 @@ final class TableController: UITableViewController, UIGestureRecognizerDelegate 
     func go(_ j: ChatModel.Jump) {
         guard let n = order.firstIndex(of: j.id) else { return }
         lastJump = j
+        following = false
         if !j.flash && view.window == nil { waiting = j.id; return } // opening: start there instead of jumping
         DispatchQueue.main.async { [self] in
             guard n < tableView.numberOfRows(inSection: 0) else { return }
